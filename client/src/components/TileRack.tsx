@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { TILE_POINTS } from "@shared/schema";
 
 interface TileRackProps {
@@ -14,8 +14,8 @@ interface TileRackProps {
 }
 
 export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices, swapMode, swapSelected, onDragStart, onReorder }: TileRackProps) {
-  const [dragFromIndex, setDragFromIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const dragFromRef = useRef<number | null>(null);
 
   return (
     <div className="flex items-center justify-center gap-1.5 sm:gap-2" data-testid="tile-rack">
@@ -23,7 +23,7 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
         const isUsed = usedIndices.has(i);
         const isSelected = selectedIndex === i;
         const isSwapSelected = swapMode && swapSelected?.has(i);
-        const isDragTarget = dragOverIndex === i && dragFromIndex !== null && dragFromIndex !== i;
+        const isDragTarget = dragOverIndex === i && dragFromRef.current !== null && dragFromRef.current !== i;
         return (
           <button
             key={`${i}-${letter}`}
@@ -36,11 +36,14 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
               e.dataTransfer.setData("text/plain", String(i));
               e.dataTransfer.setData("application/x-rack-tile", String(i));
               e.dataTransfer.effectAllowed = "move";
-              setDragFromIndex(i);
+              dragFromRef.current = i;
               onDragStart?.(i);
             }}
             onDragOver={(e) => {
-              if (dragFromIndex === null || dragFromIndex === i || isUsed) return;
+              if (isUsed) return;
+              const hasRackData = e.dataTransfer.types.includes("application/x-rack-tile");
+              if (!hasRackData) return;
+              if (dragFromRef.current === i) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = "move";
               setDragOverIndex(i);
@@ -55,11 +58,11 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
               if (!isNaN(fromIdx) && fromIdx !== i && !isUsed) {
                 onReorder?.(fromIdx, i);
               }
-              setDragFromIndex(null);
+              dragFromRef.current = null;
               setDragOverIndex(null);
             }}
             onDragEnd={() => {
-              setDragFromIndex(null);
+              dragFromRef.current = null;
               setDragOverIndex(null);
             }}
             className={`
