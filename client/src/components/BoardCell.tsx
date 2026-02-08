@@ -42,8 +42,12 @@ export function BoardCellComponent({
   const isPending = !!pending;
   const hasLetter = !!letter;
 
-  const tileBg = hasLetter ? TILE_BG_ON_BONUS[cell.bonus] : "";
-  const tileText = hasLetter ? TILE_TEXT_ON_BONUS[cell.bonus] : "";
+  const tileBg = hasLetter
+    ? (isDepleted ? TILE_BG_ON_BONUS["none"] : TILE_BG_ON_BONUS[cell.bonus])
+    : "";
+  const tileText = hasLetter
+    ? (isDepleted ? TILE_TEXT_ON_BONUS["none"] : TILE_TEXT_ON_BONUS[cell.bonus])
+    : "";
 
   let wordOutline = "";
   if (isPending && isPartOfFormedWord) {

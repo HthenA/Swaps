@@ -43,7 +43,7 @@ export function GameBoard({
             const pending = pendingTiles.find(t => t.row === r && t.col === c);
             const key = `${r},${c}`;
             const usage = bonusUsage?.[key];
-            const isDepleted = usage ? usage.p1 && usage.p2 : false;
+            const isDepleted = usage ? (usage.p1 || usage.p2) : false;
             const isValid = validWordCells?.has(key) ?? false;
             const isInvalidWord = invalidWordCells?.has(key) ?? false;
             const isPartOfFormedWord = isValid || isInvalidWord;

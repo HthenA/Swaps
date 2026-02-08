@@ -188,7 +188,7 @@ export default function GamePage() {
   const currentRack = game
     ? (isMultiplayer
         ? (myPlayerNum === 1 ? game.player1Rack : game.player2Rack)
-        : (game.currentPlayer === 1 ? game.player1Rack : game.player2Rack))
+        : game.player1Rack)
     : [];
 
   const usedRackIndices = new Set(pendingTiles.map(t => t.rackIndex));

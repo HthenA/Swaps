@@ -165,11 +165,10 @@ export function calculateScore(
 
     if (t.isNew) {
       let canUse = true;
-      if (bonusUsage && currentPlayer && cell.bonus !== "none") {
+      if (bonusUsage && cell.bonus !== "none") {
         const key = `${t.row},${t.col}`;
         const usage = bonusUsage[key];
-        const playerKey = currentPlayer === 1 ? "p1" : "p2";
-        if (usage && usage[playerKey]) canUse = false;
+        if (usage && (usage.p1 || usage.p2)) canUse = false;
       }
       if (canUse) {
         if (cell.bonus === "dl") letterScore *= 2;

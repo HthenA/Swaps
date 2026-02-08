@@ -178,8 +178,7 @@ function canUseBonus(
   const key = `${row},${col}`;
   const usage = bonusUsage[key];
   if (!usage) return true;
-  const playerKey = currentPlayer === 1 ? "p1" : "p2";
-  return !usage[playerKey];
+  return !usage.p1 && !usage.p2;
 }
 
 function calculateWordScore(
