@@ -2,11 +2,18 @@
 
 ## Overview
 
-This is a **Scrabble-like word game** built as a full-stack web application. Two players take turns placing letter tiles on a 15x15 board to form words, earning points based on letter values and bonus squares. The game includes dictionary validation, score tracking, tile bag management, and word history.
+**OverWord** is a Scrabble-like word game with a unique "play-over" mechanic where players can place letters over existing tiles to change words. Built as a full-stack web application with three game modes: local pass-and-play, online multiplayer via shareable links, and single-player vs AI with easy/medium/hard difficulty levels. Features a 15x15 board with bonus squares, tile racks, scoring with multipliers, dictionary validation, and word history.
 
 ## User Preferences
 
 Preferred communication style: Simple, everyday language.
+
+## Recent Changes
+
+- **Three Game Modes**: Local pass-and-play, online multiplayer with shareable links, AI opponent with 3 difficulty levels
+- **Bonus Square Usage Limits**: Each player can use each bonus square once for scoring; depleted bonuses show dimmed/strikethrough on board
+- **Online Multiplayer**: WebSocket for real-time updates, seat token auth (no accounts needed), rack masking (opponents see "?" for hidden tiles)
+- **AI Engine**: Combinatorial word search across 370k+ dictionary, difficulty levels control word selection strategy
 
 ## System Architecture
 
@@ -20,12 +27,15 @@ Preferred communication style: Simple, everyday language.
 - **Path Aliases**: `@/` maps to `client/src/`, `@shared/` maps to `shared/`
 
 Key frontend components:
-- `GamePage` — main page, orchestrates game state and user interactions
-- `GameBoard` — renders the 15x15 grid with bonus squares
+- `GamePage` — main page, orchestrates game state and user interactions; handles all three game modes
+- `GameBoard` — renders the 15x15 grid with bonus squares, shows depleted bonuses
+- `BoardCell` — individual cell with overlay support, bonus depletion display
 - `TileRack` — displays the current player's tiles for selection
 - `GameControls` — submit move, recall tiles, shuffle, pass, resign
-- `ScorePanel` — shows both players' scores and tiles remaining
-- `WordHistory` — scrollable list of played words
+- `ScorePanel` — shows both players' scores, tiles remaining, game mode badge
+- `WordHistory` — scrollable list of played words with player indicators
+- `NewGameDialog` — mode selection (local/online/AI), player names, AI difficulty
+- `JoinPage` — page for joining online games via shareable link
 
 Game logic runs both client-side (for validation feedback in `client/src/lib/gameLogic.ts`) and server-side (authoritative validation in `server/gameEngine.ts`).
 
@@ -33,20 +43,40 @@ Game logic runs both client-side (for validation feedback in `client/src/lib/gam
 - **Runtime**: Node.js with Express 5
 - **Language**: TypeScript, executed via `tsx`
 - **API Style**: RESTful JSON API under `/api/` prefix
+- **WebSocket**: Real-time multiplayer updates via `ws` library on `/ws` path
 - **Dev Server**: Vite middleware serves the frontend in development; static files in production
 - **Dictionary**: A large `words.txt` file loaded into a `Set<string>` at startup for O(1) word validation
+- **AI Engine**: `server/aiEngine.ts` — word-finding algorithm that searches dictionary for valid moves with difficulty-based selection
 
 API Routes:
 - `GET /api/games` — list all games
-- `GET /api/games/:id` — get a specific game
-- `POST /api/games` — create a new game (with player names)
-- `POST /api/games/:id/move` — submit a move (place tiles)
-- Additional routes for pass/resign likely exist in the full routes file
+- `GET /api/games/:id` — get a specific game (masks opponent rack for online games)
+- `POST /api/games` — create a new game (with player names, gameMode, aiDifficulty)
+- `POST /api/games/:id/move` — submit a move (place tiles); validates token for online games
+- `POST /api/games/:id/pass` — pass turn; validates token for online games
+- `POST /api/games/:id/resign` — resign; validates token for online games
+- `POST /api/games/:id/join` — join an online game (returns seat token)
+
+### WebSocket Server (`server/websocket.ts`)
+- Listens on `/ws` path
+- Clients send `{ type: "join", gameId }` to subscribe to game updates
+- Server broadcasts `{ type: "gameUpdated", gameId }` when moves are made
+- Used by online multiplayer mode for real-time turn notifications
+
+### AI Engine (`server/aiEngine.ts`)
+- Searches dictionary for valid words that can be formed from available rack tiles + board letters
+- Finds horizontal and vertical placements across entire board
+- Difficulty levels:
+  - **Easy**: Plays short words (2-4 letters), picks randomly from bottom 30% of valid moves
+  - **Medium**: Picks randomly from top 50% of valid moves
+  - **Hard**: Always plays the highest-scoring move
+- Automatically plays after human turn with 1-2.5s realistic delay
+- Falls back to passing if no valid moves found
 
 ### Shared Code
 - `shared/schema.ts` — single source of truth for:
   - Database schema (Drizzle ORM table definition for `games`)
-  - TypeScript types (`Game`, `BoardCell`, `PlacedTile`, `WordResult`, `BonusType`)
+  - TypeScript types (`Game`, `BoardCell`, `PlacedTile`, `WordResult`, `BonusType`, `WordHistoryEntry`)
   - Game constants (`BOARD_SIZE`, `TILE_POINTS`)
   - Utility functions (`createEmptyBoard`, `createTileBag`, `drawTiles`)
   - Zod validation schemas via `drizzle-zod`
@@ -56,7 +86,7 @@ API Routes:
 - **ORM**: Drizzle ORM with `drizzle-kit` for schema management
 - **Schema Push**: Use `npm run db:push` to sync schema to database (no migration files needed for development)
 - **Connection**: `pg` Pool in `server/storage.ts`
-- **Game State**: The entire game state (board, racks, tile bag, scores) is stored as JSONB columns in a single `games` table. Each game is identified by a UUID primary key.
+- **Game State**: The entire game state (board, racks, tile bag, scores, bonus usage, word history) is stored as JSONB columns in a single `games` table. Each game is identified by a UUID primary key.
 
 ### Build & Deployment
 - **Dev**: `npm run dev` runs tsx to start the Express server with Vite middleware
@@ -64,20 +94,40 @@ API Routes:
 - **Production**: `npm start` serves the built assets from `dist/`
 - Server dependencies are bundled to reduce cold start times; only an allowlist of packages gets bundled (the rest are external)
 
+## Game Mechanics
+
+### Play-Over Mechanic
+Players can place tiles on top of existing tiles to change words. The overlay changes the letter but keeps the position occupied.
+
+### Bonus Square Rules
+- Standard Scrabble bonus layout: DL, TL, DW, TW, and center star
+- **Usage Limit**: Each bonus square can only be used **once per player** for scoring purposes
+- Tracked via `bonusUsage` map: `{ "row,col": { p1: boolean, p2: boolean } }`
+- Depleted bonuses (used by both players) show dimmed with strikethrough in the UI
+
+### Online Multiplayer Security
+- Each player gets a random UUID seat token on game creation/join
+- Tokens stored in localStorage on the client
+- Move/pass/resign endpoints validate token matches current player
+- GET game endpoint masks opponent's rack (shows "?" tiles)
+- Share links use `/join/:gameId` format — the link itself is the invitation
+
 ## External Dependencies
 
 ### Database
 - **PostgreSQL** — required, connection via `DATABASE_URL` environment variable
-- **connect-pg-simple** — session storage (included in dependencies, may be used for future auth)
+- **connect-pg-simple** — session storage (included in dependencies)
 
 ### Key NPM Packages
 - **drizzle-orm** + **drizzle-kit** — database ORM and schema management
 - **express** v5 — HTTP server
+- **ws** — WebSocket server for real-time multiplayer
 - **@tanstack/react-query** — async state management on the client
 - **wouter** — client-side routing
 - **zod** + **drizzle-zod** — schema validation
 - **shadcn/ui** components (Radix UI + Tailwind CSS + class-variance-authority)
 - **lucide-react** — icons
+- **uuid** — generating seat tokens for multiplayer
 
 ### Replit-Specific
 - `@replit/vite-plugin-runtime-error-modal` — error overlay in development
