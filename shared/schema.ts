@@ -3,10 +3,17 @@ import { pgTable, text, varchar, integer, jsonb, boolean, timestamp } from "driz
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
+export type GameMode = "local" | "online" | "ai";
+export type AIDifficulty = "easy" | "medium" | "hard";
+
 export const games = pgTable("games", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  gameMode: text("game_mode").notNull().default("local").$type<GameMode>(),
+  aiDifficulty: text("ai_difficulty").$type<AIDifficulty>(),
   player1Name: text("player1_name").notNull().default("Player 1"),
   player2Name: text("player2_name").notNull().default("Player 2"),
+  player1Token: text("player1_token"),
+  player2Token: text("player2_token"),
   board: jsonb("board").notNull().$type<BoardCell[][]>(),
   player1Rack: jsonb("player1_rack").notNull().$type<string[]>(),
   player2Rack: jsonb("player2_rack").notNull().$type<string[]>(),
@@ -17,6 +24,8 @@ export const games = pgTable("games", {
   turnCount: integer("turn_count").notNull().default(0),
   isGameOver: boolean("is_game_over").notNull().default(false),
   lastMove: jsonb("last_move").$type<PlacedTile[]>(),
+  bonusUsage: jsonb("bonus_usage").notNull().$type<BonusUsageMap>().default({}),
+  wordHistory: jsonb("word_history").notNull().$type<WordHistoryEntry[]>().default([]),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -55,6 +64,18 @@ export interface MoveResult {
   words: WordResult[];
   totalScore: number;
   error?: string;
+}
+
+export interface WordHistoryEntry {
+  player: number;
+  playerName: string;
+  words: string[];
+  score: number;
+  turnNumber: number;
+}
+
+export interface BonusUsageMap {
+  [key: string]: { p1: boolean; p2: boolean };
 }
 
 export const BOARD_SIZE = 15;
@@ -118,4 +139,13 @@ export function drawTiles(bag: string[], count: number): { drawn: string[]; rema
   const drawn = bag.slice(0, Math.min(count, bag.length));
   const remaining = bag.slice(drawn.length);
   return { drawn, remaining };
+}
+
+export function generateToken(): string {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let token = "";
+  for (let i = 0; i < 16; i++) {
+    token += chars[Math.floor(Math.random() * chars.length)];
+  }
+  return token;
 }

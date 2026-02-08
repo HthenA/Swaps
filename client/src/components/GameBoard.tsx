@@ -1,4 +1,4 @@
-import type { BoardCell, PlacedTile } from "@shared/schema";
+import type { BoardCell, PlacedTile, BonusUsageMap } from "@shared/schema";
 import { BOARD_SIZE } from "@shared/schema";
 import { BoardCellComponent } from "./BoardCell";
 import type { PendingTile } from "@/lib/gameLogic";
@@ -10,6 +10,7 @@ interface GameBoardProps {
   invalidCells: Set<string>;
   lastMove: PlacedTile[] | null;
   onCellClick: (row: number, col: number) => void;
+  bonusUsage?: BonusUsageMap;
 }
 
 export function GameBoard({
@@ -19,6 +20,7 @@ export function GameBoard({
   invalidCells,
   lastMove,
   onCellClick,
+  bonusUsage,
 }: GameBoardProps) {
   const lastMoveSet = new Set((lastMove || []).map(t => `${t.row},${t.col}`));
 
@@ -32,6 +34,8 @@ export function GameBoard({
           row.map((cell, c) => {
             const pending = pendingTiles.find(t => t.row === r && t.col === c);
             const key = `${r},${c}`;
+            const usage = bonusUsage?.[key];
+            const isDepleted = usage ? usage.p1 && usage.p2 : false;
             return (
               <BoardCellComponent
                 key={key}
@@ -42,6 +46,7 @@ export function GameBoard({
                 isSelected={selectedCell?.row === r && selectedCell?.col === c}
                 isInvalid={invalidCells.has(key)}
                 isLastMove={lastMoveSet.has(key)}
+                isDepleted={isDepleted}
                 onClick={() => onCellClick(r, c)}
               />
             );

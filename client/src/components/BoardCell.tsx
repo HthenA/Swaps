@@ -12,6 +12,7 @@ interface BoardCellProps {
   isSelected: boolean;
   isInvalid: boolean;
   isLastMove: boolean;
+  isDepleted?: boolean;
   onClick: () => void;
 }
 
@@ -23,6 +24,7 @@ export function BoardCellComponent({
   isSelected,
   isInvalid,
   isLastMove,
+  isDepleted,
   onClick,
 }: BoardCellProps) {
   const letter = pending?.letter || cell.letter;
@@ -45,7 +47,9 @@ export function BoardCellComponent({
         rounded-sm
         ${hasLetter
           ? `${tileBg} ${tileText} ${isPending ? "ring-2 ring-primary ring-offset-1" : ""}`
-          : `${bonus.bg} ${bonus.text}`
+          : isDepleted
+            ? "bg-muted text-muted-foreground/40"
+            : `${bonus.bg} ${bonus.text}`
         }
         ${isSelected ? "ring-2 ring-primary ring-offset-1 scale-105" : ""}
         ${isInvalid ? "ring-2 ring-destructive ring-offset-1 animate-pulse" : ""}
@@ -63,9 +67,9 @@ export function BoardCellComponent({
           </span>
         </>
       ) : cell.bonus === "star" ? (
-        <Star className="w-3 h-3 sm:w-4 sm:h-4 fill-current" />
+        <Star className={`w-3 h-3 sm:w-4 sm:h-4 fill-current ${isDepleted ? "opacity-30" : ""}`} />
       ) : (
-        <span className="text-[6px] sm:text-[8px] font-bold uppercase opacity-60 select-none">
+        <span className={`text-[6px] sm:text-[8px] font-bold uppercase select-none ${isDepleted ? "opacity-30 line-through" : "opacity-60"}`}>
           {bonus.label}
         </span>
       )}

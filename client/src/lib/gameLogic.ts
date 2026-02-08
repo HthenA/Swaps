@@ -35,7 +35,7 @@ export function validatePlacement(
 
   if (isHorizontal) {
     const row = pending[0].row;
-    const sortedCols = [...cols].sort((a, b) => a - b);
+    const sortedCols = Array.from(cols).sort((a, b) => a - b);
     for (let c = sortedCols[0]; c <= sortedCols[sortedCols.length - 1]; c++) {
       const hasPending = pending.some(t => t.col === c);
       const hasExisting = board[row][c].letter !== null;
@@ -45,7 +45,7 @@ export function validatePlacement(
     }
   } else {
     const col = pending[0].col;
-    const sortedRows = [...rows].sort((a, b) => a - b);
+    const sortedRows = Array.from(rows).sort((a, b) => a - b);
     for (let r = sortedRows[0]; r <= sortedRows[sortedRows.length - 1]; r++) {
       const hasPending = pending.some(t => t.row === r);
       const hasExisting = board[r][col].letter !== null;

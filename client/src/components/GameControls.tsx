@@ -10,6 +10,7 @@ interface GameControlsProps {
   hasPendingTiles: boolean;
   isSubmitting: boolean;
   isGameOver: boolean;
+  disabled?: boolean;
 }
 
 export function GameControls({
@@ -21,8 +22,11 @@ export function GameControls({
   hasPendingTiles,
   isSubmitting,
   isGameOver,
+  disabled,
 }: GameControlsProps) {
   if (isGameOver) return null;
+
+  const isDisabled = disabled || isSubmitting;
 
   return (
     <div className="flex items-center justify-center gap-2 flex-wrap" data-testid="game-controls">
@@ -31,7 +35,7 @@ export function GameControls({
         variant="outline"
         size="sm"
         onClick={onRecall}
-        disabled={!hasPendingTiles || isSubmitting}
+        disabled={!hasPendingTiles || isDisabled}
       >
         <RotateCcw className="w-4 h-4 mr-1.5" />
         Recall
@@ -42,7 +46,7 @@ export function GameControls({
         variant="outline"
         size="sm"
         onClick={onShuffle}
-        disabled={isSubmitting}
+        disabled={isDisabled}
       >
         <Shuffle className="w-4 h-4 mr-1.5" />
         Shuffle
@@ -53,7 +57,7 @@ export function GameControls({
         variant="outline"
         size="sm"
         onClick={onPass}
-        disabled={isSubmitting}
+        disabled={isDisabled}
       >
         <SkipForward className="w-4 h-4 mr-1.5" />
         Pass
@@ -63,7 +67,7 @@ export function GameControls({
         data-testid="button-submit"
         size="sm"
         onClick={onSubmit}
-        disabled={!hasPendingTiles || isSubmitting}
+        disabled={!hasPendingTiles || isDisabled}
       >
         <Check className="w-4 h-4 mr-1.5" />
         {isSubmitting ? "Checking..." : "Play"}
@@ -74,7 +78,7 @@ export function GameControls({
         variant="ghost"
         size="sm"
         onClick={onResign}
-        disabled={isSubmitting}
+        disabled={isDisabled}
         className="text-muted-foreground"
       >
         <Flag className="w-4 h-4 mr-1.5" />

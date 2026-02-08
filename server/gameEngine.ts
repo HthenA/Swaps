@@ -1,11 +1,13 @@
-import type { BoardCell, PlacedTile, MoveResult, WordResult } from "@shared/schema";
+import type { BoardCell, PlacedTile, MoveResult, WordResult, BonusUsageMap } from "@shared/schema";
 import { BOARD_SIZE, TILE_POINTS } from "@shared/schema";
 import { isValidWord } from "./dictionary";
 
 export function validateAndScoreMove(
   board: BoardCell[][],
   placedTiles: PlacedTile[],
-  playerRack: string[]
+  playerRack: string[],
+  currentPlayer: number,
+  bonusUsage: BonusUsageMap
 ): MoveResult {
   if (placedTiles.length === 0) {
     return { valid: false, words: [], totalScore: 0, error: "No tiles placed" };
@@ -55,7 +57,7 @@ export function validateAndScoreMove(
 
   if (isHorizontal && placedTiles.length > 1) {
     const row = placedTiles[0].row;
-    const sortedCols = [...cols].sort((a, b) => a - b);
+    const sortedCols = Array.from(cols).sort((a, b) => a - b);
     for (let c = sortedCols[0]; c <= sortedCols[sortedCols.length - 1]; c++) {
       if (!tempBoard[row][c]) {
         return { valid: false, words: [], totalScore: 0, error: "Tiles must be contiguous (no gaps)" };
@@ -63,7 +65,7 @@ export function validateAndScoreMove(
     }
   } else if (isVertical && placedTiles.length > 1) {
     const col = placedTiles[0].col;
-    const sortedRows = [...rows].sort((a, b) => a - b);
+    const sortedRows = Array.from(rows).sort((a, b) => a - b);
     for (let r = sortedRows[0]; r <= sortedRows[sortedRows.length - 1]; r++) {
       if (!tempBoard[r][col]) {
         return { valid: false, words: [], totalScore: 0, error: "Tiles must be contiguous (no gaps)" };
@@ -103,7 +105,7 @@ export function validateAndScoreMove(
       }
       if (tiles.length < 2) return null;
       const word = tiles.map(t => t.letter).join("");
-      const score = calculateWordScore(board, tiles, placedSet);
+      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage);
       return { word, score, tiles };
     } else {
       while (sr > 0 && tempBoard[sr - 1][sc]) sr--;
@@ -115,7 +117,7 @@ export function validateAndScoreMove(
       }
       if (tiles.length < 2) return null;
       const word = tiles.map(t => t.letter).join("");
-      const score = calculateWordScore(board, tiles, placedSet);
+      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage);
       return { word, score, tiles };
     }
   }
@@ -161,10 +163,27 @@ export function validateAndScoreMove(
   return { valid: true, words, totalScore: totalScore + bonus };
 }
 
+function canUseBonus(
+  row: number,
+  col: number,
+  currentPlayer: number,
+  bonusUsage: BonusUsageMap,
+  bonus: string
+): boolean {
+  if (bonus === "none") return false;
+  const key = `${row},${col}`;
+  const usage = bonusUsage[key];
+  if (!usage) return true;
+  const playerKey = currentPlayer === 1 ? "p1" : "p2";
+  return !usage[playerKey];
+}
+
 function calculateWordScore(
   board: BoardCell[][],
   tiles: { row: number; col: number; letter: string }[],
-  placedSet: Set<string>
+  placedSet: Set<string>,
+  currentPlayer: number,
+  bonusUsage: BonusUsageMap
 ): number {
   let wordScore = 0;
   let wordMultiplier = 1;
@@ -174,7 +193,7 @@ function calculateWordScore(
     const isNewlyPlaced = placedSet.has(`${t.row},${t.col}`);
     let letterScore = TILE_POINTS[t.letter] || 0;
 
-    if (isNewlyPlaced) {
+    if (isNewlyPlaced && canUseBonus(t.row, t.col, currentPlayer, bonusUsage, cell.bonus)) {
       const bonus = cell.bonus;
       if (bonus === "dl") letterScore *= 2;
       else if (bonus === "tl") letterScore *= 3;
@@ -186,4 +205,25 @@ function calculateWordScore(
   });
 
   return wordScore * wordMultiplier;
+}
+
+export function updateBonusUsage(
+  bonusUsage: BonusUsageMap,
+  board: BoardCell[][],
+  placedTiles: PlacedTile[],
+  currentPlayer: number
+): BonusUsageMap {
+  const updated = { ...bonusUsage };
+  for (const tile of placedTiles) {
+    const cell = board[tile.row][tile.col];
+    if (cell.bonus !== "none") {
+      const key = `${tile.row},${tile.col}`;
+      if (!updated[key]) {
+        updated[key] = { p1: false, p2: false };
+      }
+      const playerKey = currentPlayer === 1 ? "p1" : "p2";
+      updated[key] = { ...updated[key], [playerKey]: true };
+    }
+  }
+  return updated;
 }

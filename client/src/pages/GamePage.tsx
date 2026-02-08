@@ -1,7 +1,8 @@
 import { useState, useCallback, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useParams, useLocation } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import type { Game, PlacedTile } from "@shared/schema";
+import type { Game, PlacedTile, GameMode, AIDifficulty, WordHistoryEntry } from "@shared/schema";
 import { GameBoard } from "@/components/GameBoard";
 import { TileRack } from "@/components/TileRack";
 import { ScorePanel } from "@/components/ScorePanel";
@@ -10,57 +11,99 @@ import { WordHistory } from "@/components/WordHistory";
 import { NewGameDialog } from "@/components/NewGameDialog";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import type { PendingTile } from "@/lib/gameLogic";
 import { validatePlacement } from "@/lib/gameLogic";
-import { Plus, RotateCcw } from "lucide-react";
-
-interface WordEntry {
-  player: number;
-  playerName: string;
-  words: string[];
-  score: number;
-  turnNumber: number;
-}
+import { useGameWebSocket } from "@/lib/useWebSocket";
+import { Plus, RotateCcw, Copy, Check, Loader2 } from "lucide-react";
 
 export default function GamePage() {
   const { toast } = useToast();
-  const [gameId, setGameId] = useState<string | null>(null);
+  const params = useParams<{ id?: string }>();
+  const [, setLocation] = useLocation();
+  const [gameId, setGameId] = useState<string | null>(params.id || null);
   const [showNewGame, setShowNewGame] = useState(false);
   const [selectedRackIndex, setSelectedRackIndex] = useState<number | null>(null);
   const [pendingTiles, setPendingTiles] = useState<PendingTile[]>([]);
   const [invalidCells, setInvalidCells] = useState<Set<string>>(new Set());
-  const [wordHistory, setWordHistory] = useState<WordEntry[]>([]);
+  const [copied, setCopied] = useState(false);
 
-  const { data: games } = useQuery<Game[]>({
-    queryKey: ["/api/games"],
-  });
+  const playerToken = gameId ? localStorage.getItem(`game_token_${gameId}`) : null;
+  const storedPlayerNum = gameId ? localStorage.getItem(`game_player_${gameId}`) : null;
 
-  const { data: game, isLoading: gameLoading } = useQuery<Game>({
-    queryKey: ["/api/games", gameId],
+  const gameQueryKey = playerToken
+    ? ["/api/games", gameId, `?token=${playerToken}`]
+    : ["/api/games", gameId];
+
+  const [aiPolling, setAiPolling] = useState(false);
+
+  const { data: game, isLoading: gameLoading } = useQuery<Game & { playerNum?: number }>({
+    queryKey: gameQueryKey,
     enabled: !!gameId,
+    queryFn: async () => {
+      const url = playerToken
+        ? `/api/games/${gameId}?token=${playerToken}`
+        : `/api/games/${gameId}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("Failed to fetch game");
+      return res.json();
+    },
+    refetchInterval: aiPolling ? 1500 : false,
   });
 
   useEffect(() => {
-    if (games && games.length > 0 && !gameId) {
-      const active = games.find(g => !g.isGameOver);
-      if (active) setGameId(active.id);
+    setAiPolling(
+      !!game && game.gameMode === "ai" && game.currentPlayer === 2 && !game.isGameOver
+    );
+  }, [game?.gameMode, game?.currentPlayer, game?.isGameOver]);
+
+  const onWsUpdate = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: gameQueryKey });
+  }, [gameId, playerToken]);
+
+  useGameWebSocket(
+    game?.gameMode === "online" ? gameId : null,
+    playerToken,
+    onWsUpdate
+  );
+
+  useEffect(() => {
+    if (params.id && params.id !== gameId) {
+      setGameId(params.id);
+      setPendingTiles([]);
+      setSelectedRackIndex(null);
     }
-  }, [games, gameId]);
+  }, [params.id]);
 
   const createGameMutation = useMutation({
-    mutationFn: async ({ player1, player2 }: { player1: string; player2: string }) => {
+    mutationFn: async (options: {
+      player1Name: string;
+      player2Name: string;
+      gameMode: GameMode;
+      aiDifficulty?: AIDifficulty;
+    }) => {
       const res = await apiRequest("POST", "/api/games", {
-        player1Name: player1,
-        player2Name: player2,
+        player1Name: options.player1Name,
+        player2Name: options.player2Name,
+        gameMode: options.gameMode,
+        aiDifficulty: options.aiDifficulty,
       });
-      return res.json() as Promise<Game>;
+      return res.json() as Promise<any>;
     },
-    onSuccess: (newGame) => {
-      setGameId(newGame.id);
+    onSuccess: (data, variables) => {
+      const newGame = data.game || data;
+      const newId = newGame.id;
+      setGameId(newId);
       setShowNewGame(false);
       setPendingTiles([]);
-      setWordHistory([]);
+
+      if (variables.gameMode === "online") {
+        localStorage.setItem(`game_token_${newId}`, data.player1Token);
+        localStorage.setItem(`game_player_${newId}`, "1");
+      }
+
+      setLocation(`/game/${newId}`);
       queryClient.invalidateQueries({ queryKey: ["/api/games"] });
     },
     onError: (err: Error) => {
@@ -70,27 +113,16 @@ export default function GamePage() {
 
   const playMoveMutation = useMutation({
     mutationFn: async (tiles: PlacedTile[]) => {
-      const res = await apiRequest("POST", `/api/games/${gameId}/move`, { tiles });
+      const body: any = { tiles };
+      if (playerToken) body.token = playerToken;
+      const res = await apiRequest("POST", `/api/games/${gameId}/move`, body);
       return res.json() as Promise<{ game: Game; words: { word: string; score: number }[]; totalScore: number }>;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/games", gameId] });
+      queryClient.invalidateQueries({ queryKey: gameQueryKey });
       setPendingTiles([]);
       setSelectedRackIndex(null);
       setInvalidCells(new Set());
-
-      const prevPlayer = game?.currentPlayer || 1;
-      const playerName = prevPlayer === 1 ? game?.player1Name : game?.player2Name;
-      setWordHistory(prev => [
-        ...prev,
-        {
-          player: prevPlayer,
-          playerName: playerName || `Player ${prevPlayer}`,
-          words: data.words.map(w => w.word),
-          score: data.totalScore,
-          turnNumber: prev.length + 1,
-        },
-      ]);
 
       if (data.game.isGameOver) {
         const winner = data.game.player1Score > data.game.player2Score
@@ -111,11 +143,13 @@ export default function GamePage() {
 
   const passTurnMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/games/${gameId}/pass`);
+      const body: any = {};
+      if (playerToken) body.token = playerToken;
+      const res = await apiRequest("POST", `/api/games/${gameId}/pass`, body);
       return res.json() as Promise<Game>;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/games", gameId] });
+      queryClient.invalidateQueries({ queryKey: gameQueryKey });
       setPendingTiles([]);
       setSelectedRackIndex(null);
     },
@@ -123,11 +157,13 @@ export default function GamePage() {
 
   const resignMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/games/${gameId}/resign`);
+      const body: any = {};
+      if (playerToken) body.token = playerToken;
+      const res = await apiRequest("POST", `/api/games/${gameId}/resign`, body);
       return res.json() as Promise<Game>;
     },
     onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/games", gameId] });
+      queryClient.invalidateQueries({ queryKey: gameQueryKey });
       setPendingTiles([]);
       toast({
         title: "Game Over",
@@ -136,6 +172,16 @@ export default function GamePage() {
     },
   });
 
+  const myPlayerNum = game?.gameMode === "online"
+    ? ((game as any).playerNum || Number(storedPlayerNum) || 0)
+    : game?.currentPlayer || 1;
+
+  const isMyTurn = game?.gameMode === "online"
+    ? myPlayerNum === game?.currentPlayer
+    : game?.gameMode === "ai"
+      ? game?.currentPlayer === 1
+      : true;
+
   const currentRack = game
     ? game.currentPlayer === 1 ? game.player1Rack : game.player2Rack
     : [];
@@ -143,7 +189,7 @@ export default function GamePage() {
   const usedRackIndices = new Set(pendingTiles.map(t => t.rackIndex));
 
   const handleCellClick = useCallback((row: number, col: number) => {
-    if (!game || game.isGameOver) return;
+    if (!game || game.isGameOver || !isMyTurn) return;
 
     const existingPendingIdx = pendingTiles.findIndex(t => t.row === row && t.col === col);
     if (existingPendingIdx >= 0) {
@@ -160,7 +206,7 @@ export default function GamePage() {
     setPendingTiles(prev => [...prev, { letter, row, col, rackIndex: selectedRackIndex }]);
     setSelectedRackIndex(null);
     setInvalidCells(new Set());
-  }, [game, selectedRackIndex, currentRack, pendingTiles]);
+  }, [game, selectedRackIndex, currentRack, pendingTiles, isMyTurn]);
 
   const handleSubmit = useCallback(() => {
     if (!game || pendingTiles.length === 0) return;
@@ -195,15 +241,25 @@ export default function GamePage() {
       const j = Math.floor(Math.random() * (i + 1));
       [rack[i], rack[j]] = [rack[j], rack[i]];
     }
-    queryClient.setQueryData(["/api/games", gameId], {
+    queryClient.setQueryData(gameQueryKey, {
       ...game,
       ...(game.currentPlayer === 1 ? { player1Rack: rack } : { player2Rack: rack }),
     });
-  }, [game, gameId]);
+  }, [game, gameId, gameQueryKey]);
 
-  if (!game && !gameLoading && (!games || games.length === 0)) {
+  const handleCopyLink = useCallback(() => {
+    if (!gameId) return;
+    const link = `${window.location.origin}/join/${gameId}`;
+    navigator.clipboard.writeText(link).then(() => {
+      setCopied(true);
+      toast({ title: "Link copied!", description: "Send this link to your friend." });
+      setTimeout(() => setCopied(false), 2000);
+    });
+  }, [gameId, toast]);
+
+  if (!gameId && !gameLoading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-screen p-4 gap-6">
+      <div className="flex flex-col items-center justify-center min-h-screen p-4 gap-6 bg-background">
         <div className="flex flex-col items-center gap-2 text-center">
           <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-foreground">
             OverWord
@@ -224,7 +280,7 @@ export default function GamePage() {
         <NewGameDialog
           open={showNewGame}
           onOpenChange={setShowNewGame}
-          onCreateGame={(p1, p2) => createGameMutation.mutate({ player1: p1, player2: p2 })}
+          onCreateGame={(opts) => createGameMutation.mutate(opts)}
           isCreating={createGameMutation.isPending}
         />
       </div>
@@ -233,13 +289,20 @@ export default function GamePage() {
 
   if (gameLoading || !game) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-muted-foreground">Loading game...</div>
+      <div className="flex items-center justify-center min-h-screen bg-background">
+        <div className="flex items-center gap-2 text-muted-foreground">
+          <Loader2 className="w-5 h-5 animate-spin" />
+          Loading game...
+        </div>
       </div>
     );
   }
 
   const currentPlayerName = game.currentPlayer === 1 ? game.player1Name : game.player2Name;
+  const wordHistory: WordHistoryEntry[] = (game.wordHistory as WordHistoryEntry[]) || [];
+  const isWaitingForAI = game.gameMode === "ai" && game.currentPlayer === 2 && !game.isGameOver;
+  const isWaitingForOpponent = game.gameMode === "online" && !isMyTurn && !game.isGameOver;
+  const showShareLink = game.gameMode === "online" && myPlayerNum === 1;
 
   return (
     <div className="flex flex-col items-center min-h-screen bg-background">
@@ -248,6 +311,16 @@ export default function GamePage() {
           OverWord
         </h1>
         <div className="flex items-center gap-2">
+          {game.gameMode === "ai" && (
+            <span className="text-xs text-muted-foreground px-2 py-1 bg-muted rounded-md" data-testid="badge-mode">
+              vs {game.aiDifficulty === "hard" ? "HAL 9000" : game.aiDifficulty === "easy" ? "Rookie Bot" : "WordBot"}
+            </span>
+          )}
+          {game.gameMode === "online" && (
+            <span className="text-xs text-muted-foreground px-2 py-1 bg-muted rounded-md" data-testid="badge-mode">
+              Online
+            </span>
+          )}
           <Button
             data-testid="button-new-game-header"
             variant="outline"
@@ -271,9 +344,43 @@ export default function GamePage() {
           isGameOver={game.isGameOver}
         />
 
+        {showShareLink && !game.isGameOver && (
+          <Card className="p-3 w-full max-w-[min(95vw,560px)]">
+            <div className="flex items-center gap-2">
+              <Input
+                readOnly
+                value={`${window.location.origin}/join/${gameId}`}
+                className="text-xs flex-1"
+                data-testid="input-share-link"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={handleCopyLink}
+                data-testid="button-copy-link"
+              >
+                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1.5">Share this link with a friend to play together</p>
+          </Card>
+        )}
+
         {!game.isGameOver && (
           <div className="text-sm font-semibold text-primary" data-testid="text-current-turn">
-            {currentPlayerName}'s turn
+            {isWaitingForAI ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                {game.player2Name} is thinking...
+              </span>
+            ) : isWaitingForOpponent ? (
+              <span className="flex items-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Waiting for {currentPlayerName}...
+              </span>
+            ) : (
+              `${currentPlayerName}'s turn`
+            )}
           </div>
         )}
 
@@ -308,6 +415,7 @@ export default function GamePage() {
           invalidCells={invalidCells}
           lastMove={game.lastMove || null}
           onCellClick={handleCellClick}
+          bonusUsage={game.bonusUsage || {}}
         />
 
         <div className="w-full max-w-[min(95vw,560px)] flex flex-col gap-3">
@@ -315,7 +423,7 @@ export default function GamePage() {
             tiles={currentRack}
             selectedIndex={selectedRackIndex}
             onSelect={setSelectedRackIndex}
-            disabled={game.isGameOver}
+            disabled={game.isGameOver || !isMyTurn}
             usedIndices={usedRackIndices}
           />
 
@@ -328,6 +436,7 @@ export default function GamePage() {
             hasPendingTiles={pendingTiles.length > 0}
             isSubmitting={playMoveMutation.isPending}
             isGameOver={game.isGameOver}
+            disabled={!isMyTurn}
           />
         </div>
 
@@ -344,7 +453,7 @@ export default function GamePage() {
       <NewGameDialog
         open={showNewGame}
         onOpenChange={setShowNewGame}
-        onCreateGame={(p1, p2) => createGameMutation.mutate({ player1: p1, player2: p2 })}
+        onCreateGame={(opts) => createGameMutation.mutate(opts)}
         isCreating={createGameMutation.isPending}
       />
     </div>

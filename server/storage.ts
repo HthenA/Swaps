@@ -5,9 +5,12 @@ import {
   games,
   type Game,
   type InsertGame,
+  type GameMode,
+  type AIDifficulty,
   createEmptyBoard,
   createTileBag,
   drawTiles,
+  generateToken,
 } from "@shared/schema";
 
 const pool = new pg.Pool({
@@ -17,24 +20,41 @@ const pool = new pg.Pool({
 export const db = drizzle(pool);
 
 export interface IStorage {
-  createGame(player1Name: string, player2Name: string): Promise<Game>;
+  createGame(options: {
+    player1Name: string;
+    player2Name: string;
+    gameMode: GameMode;
+    aiDifficulty?: AIDifficulty;
+  }): Promise<Game>;
   getGame(id: string): Promise<Game | undefined>;
   getGames(): Promise<Game[]>;
   updateGame(id: string, data: Partial<InsertGame>): Promise<Game>;
 }
 
 export class DatabaseStorage implements IStorage {
-  async createGame(player1Name: string, player2Name: string): Promise<Game> {
+  async createGame(options: {
+    player1Name: string;
+    player2Name: string;
+    gameMode: GameMode;
+    aiDifficulty?: AIDifficulty;
+  }): Promise<Game> {
     const board = createEmptyBoard();
     const bag = createTileBag();
     const { drawn: p1Rack, remaining: bag1 } = drawTiles(bag, 7);
     const { drawn: p2Rack, remaining: bag2 } = drawTiles(bag1, 7);
 
+    const p1Token = options.gameMode === "online" ? generateToken() : null;
+    const p2Token = options.gameMode === "online" ? generateToken() : null;
+
     const [game] = await db
       .insert(games)
       .values({
-        player1Name,
-        player2Name,
+        gameMode: options.gameMode,
+        aiDifficulty: options.aiDifficulty || null,
+        player1Name: options.player1Name,
+        player2Name: options.player2Name,
+        player1Token: p1Token,
+        player2Token: p2Token,
         board,
         player1Rack: p1Rack,
         player2Rack: p2Rack,
@@ -45,6 +65,8 @@ export class DatabaseStorage implements IStorage {
         turnCount: 0,
         isGameOver: false,
         lastMove: null,
+        bonusUsage: {},
+        wordHistory: [],
       })
       .returning();
 

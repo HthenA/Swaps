@@ -1,15 +1,8 @@
 import { ScrollArea } from "@/components/ui/scroll-area";
-
-interface WordEntry {
-  player: number;
-  playerName: string;
-  words: string[];
-  score: number;
-  turnNumber: number;
-}
+import type { WordHistoryEntry } from "@shared/schema";
 
 interface WordHistoryProps {
-  history: WordEntry[];
+  history: WordHistoryEntry[];
 }
 
 export function WordHistory({ history }: WordHistoryProps) {
