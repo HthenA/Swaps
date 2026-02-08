@@ -26,6 +26,10 @@ export function validateAndScoreMove(
     if (tile.row < 0 || tile.row >= BOARD_SIZE || tile.col < 0 || tile.col >= BOARD_SIZE) {
       return { valid: false, words: [], totalScore: 0, error: "Tile placement out of bounds" };
     }
+    const existingLetter = board[tile.row][tile.col].letter;
+    if (existingLetter !== null && existingLetter === tile.letter) {
+      return { valid: false, words: [], totalScore: 0, error: `Cannot place "${tile.letter}" over the same letter` };
+    }
   }
 
   const isFirstMove = !board.some(row => row.some(cell => cell.letter !== null));
@@ -214,15 +218,19 @@ export function updateBonusUsage(
   currentPlayer: number
 ): BonusUsageMap {
   const updated = { ...bonusUsage };
+  const playerKey = currentPlayer === 1 ? "p1" : "p2";
   for (const tile of placedTiles) {
     const cell = board[tile.row][tile.col];
     if (cell.bonus !== "none") {
       const key = `${tile.row},${tile.col}`;
-      if (!updated[key]) {
-        updated[key] = { p1: false, p2: false };
+      const usage = updated[key];
+      const alreadyUsed = usage && usage[playerKey];
+      if (!alreadyUsed) {
+        if (!updated[key]) {
+          updated[key] = { p1: false, p2: false };
+        }
+        updated[key] = { ...updated[key], [playerKey]: true };
       }
-      const playerKey = currentPlayer === 1 ? "p1" : "p2";
-      updated[key] = { ...updated[key], [playerKey]: true };
     }
   }
   return updated;

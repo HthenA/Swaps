@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { BoardCell as BoardCellType } from "@shared/schema";
 import { TILE_POINTS } from "@shared/schema";
 import { BONUS_COLORS, TILE_BG_ON_BONUS, TILE_TEXT_ON_BONUS } from "@/lib/gameConstants";
@@ -13,7 +14,11 @@ interface BoardCellProps {
   isInvalid: boolean;
   isLastMove: boolean;
   isDepleted?: boolean;
+  isValidWord?: boolean;
+  isPartOfFormedWord?: boolean;
+  isAnimating?: boolean;
   onClick: () => void;
+  onDrop?: (row: number, col: number) => void;
 }
 
 export function BoardCellComponent({
@@ -25,8 +30,13 @@ export function BoardCellComponent({
   isInvalid,
   isLastMove,
   isDepleted,
+  isValidWord,
+  isPartOfFormedWord,
+  isAnimating,
   onClick,
+  onDrop,
 }: BoardCellProps) {
+  const [dragOver, setDragOver] = useState(false);
   const letter = pending?.letter || cell.letter;
   const bonus = BONUS_COLORS[cell.bonus];
   const isPending = !!pending;
@@ -35,10 +45,28 @@ export function BoardCellComponent({
   const tileBg = hasLetter ? TILE_BG_ON_BONUS[cell.bonus] : "";
   const tileText = hasLetter ? TILE_TEXT_ON_BONUS[cell.bonus] : "";
 
+  let wordOutline = "";
+  if (isPending && isPartOfFormedWord) {
+    wordOutline = isValidWord
+      ? "ring-2 ring-emerald-500 dark:ring-emerald-400 ring-offset-1"
+      : "ring-2 ring-destructive ring-offset-1";
+  }
+
   return (
     <button
       data-testid={`cell-${row}-${col}`}
       onClick={onClick}
+      onDragOver={(e) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        onDrop?.(row, col);
+      }}
       className={`
         relative flex items-center justify-center
         aspect-square w-full
@@ -46,15 +74,18 @@ export function BoardCellComponent({
         transition-all duration-100
         rounded-sm
         ${hasLetter
-          ? `${tileBg} ${tileText} ${isPending ? "ring-2 ring-primary ring-offset-1" : ""}`
+          ? `${tileBg} ${tileText} ${isPending && !wordOutline ? "ring-2 ring-primary ring-offset-1" : ""}`
           : isDepleted
             ? "bg-muted text-muted-foreground/40"
             : `${bonus.bg} ${bonus.text}`
         }
+        ${wordOutline}
         ${isSelected ? "ring-2 ring-primary ring-offset-1 scale-105" : ""}
         ${isInvalid ? "ring-2 ring-destructive ring-offset-1 animate-pulse" : ""}
         ${isLastMove && !isPending ? "ring-1 ring-primary/40" : ""}
+        ${isAnimating ? "animate-bounce ring-2 ring-primary" : ""}
         ${!hasLetter ? "hover:brightness-110 active:brightness-95" : ""}
+        ${dragOver ? "ring-2 ring-primary scale-105 brightness-110" : ""}
       `}
     >
       {hasLetter ? (

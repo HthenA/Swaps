@@ -10,10 +10,18 @@ Preferred communication style: Simple, everyday language.
 
 ## Recent Changes
 
-- **Three Game Modes**: Local pass-and-play, online multiplayer with shareable links, AI opponent with 3 difficulty levels
-- **Bonus Square Usage Limits**: Each player can use each bonus square once for scoring; depleted bonuses show dimmed/strikethrough on board
-- **Online Multiplayer**: WebSocket for real-time updates, seat token auth (no accounts needed), rack masking (opponents see "?" for hidden tiles)
-- **AI Engine**: Combinatorial word search across 370k+ dictionary, difficulty levels control word selection strategy
+- **Official Scrabble Dictionary**: Replaced custom dictionary with TWL06 (178k tournament-legal words)
+- **Drag and Drop**: Tiles can be dragged from rack to board cells (in addition to click-to-place)
+- **Preview Score**: Shows "+X points" above controls when pending tiles form valid words
+- **Word Validity Outlines**: Green ring on pending tiles forming valid words, red ring for invalid words
+- **Tile Swap Feature**: Players can select tiles to swap from bag as a turn (Swap button in controls)
+- **AI Overlay Moves**: AI now considers overlaying existing letters to change words; prevents same-letter overlays
+- **AI Move Animation**: Board cells bounce briefly when AI places tiles
+- **Turn Banner**: Shows "Player played WORD for X pts" between turns
+- **Last-Turn Warning**: Yellow banner when tile bag is empty
+- **Local Turn Transition**: "Pass the device" screen hides opponent tiles between turns
+- **Same-Letter Overlay Prevention**: Can't place a letter over the same letter (must change the word)
+- **Bonus Square Fix**: Bonus squares properly tracked per player, can't be reused by same player
 
 ## System Architecture
 
@@ -55,7 +63,9 @@ API Routes:
 - `POST /api/games/:id/move` — submit a move (place tiles); validates token for online games
 - `POST /api/games/:id/pass` — pass turn; validates token for online games
 - `POST /api/games/:id/resign` — resign; validates token for online games
+- `POST /api/games/:id/swap` — swap tiles from rack with bag as a turn; validates token for online games
 - `POST /api/games/:id/join` — join an online game (returns seat token)
+- `GET /api/dictionary/check/:word` — check if a word is valid (returns {word, valid})
 
 ### WebSocket Server (`server/websocket.ts`)
 - Listens on `/ws` path

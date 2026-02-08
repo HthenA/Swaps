@@ -1,4 +1,4 @@
-import type { BoardCell, PlacedTile } from "@shared/schema";
+import type { BoardCell, PlacedTile, BonusUsageMap } from "@shared/schema";
 import { TILE_POINTS, BOARD_SIZE } from "@shared/schema";
 
 export interface PendingTile {
@@ -14,6 +14,13 @@ export function validatePlacement(
 ): { valid: boolean; error?: string } {
   if (pending.length === 0) {
     return { valid: false, error: "Place at least one tile" };
+  }
+
+  for (const t of pending) {
+    const existingLetter = board[t.row][t.col].letter;
+    if (existingLetter !== null && existingLetter === t.letter) {
+      return { valid: false, error: `Cannot place "${t.letter}" over the same letter` };
+    }
   }
 
   const isFirstMove = !board.some(row => row.some(cell => cell.letter !== null));
@@ -145,7 +152,9 @@ export function getFormedWords(
 
 export function calculateScore(
   board: BoardCell[][],
-  wordTiles: { row: number; col: number; letter: string; isNew: boolean }[]
+  wordTiles: { row: number; col: number; letter: string; isNew: boolean }[],
+  currentPlayer?: number,
+  bonusUsage?: BonusUsageMap
 ): number {
   let wordScore = 0;
   let wordMultiplier = 1;
@@ -155,10 +164,19 @@ export function calculateScore(
     let letterScore = TILE_POINTS[t.letter] || 0;
 
     if (t.isNew) {
-      if (cell.bonus === "dl") letterScore *= 2;
-      else if (cell.bonus === "tl") letterScore *= 3;
-      else if (cell.bonus === "dw" || cell.bonus === "star") wordMultiplier *= 2;
-      else if (cell.bonus === "tw") wordMultiplier *= 3;
+      let canUse = true;
+      if (bonusUsage && currentPlayer && cell.bonus !== "none") {
+        const key = `${t.row},${t.col}`;
+        const usage = bonusUsage[key];
+        const playerKey = currentPlayer === 1 ? "p1" : "p2";
+        if (usage && usage[playerKey]) canUse = false;
+      }
+      if (canUse) {
+        if (cell.bonus === "dl") letterScore *= 2;
+        else if (cell.bonus === "tl") letterScore *= 3;
+        else if (cell.bonus === "dw" || cell.bonus === "star") wordMultiplier *= 2;
+        else if (cell.bonus === "tw") wordMultiplier *= 3;
+      }
     }
 
     wordScore += letterScore;

@@ -141,6 +141,7 @@ function findExtensionMoves(
       if (board[r][c].letter === null) continue;
 
       for (const letter of Array.from(new Set(rack))) {
+        if (letter === board[r][c].letter) continue;
         const tiles: PlacedTile[] = [{
           row: r,
           col: c,

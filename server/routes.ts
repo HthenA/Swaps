@@ -250,6 +250,72 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/games/:id/swap", async (req, res) => {
+    try {
+      const game = await storage.getGame(req.params.id);
+      if (!game) return res.status(404).json({ message: "Game not found" });
+      if (game.isGameOver) return res.status(400).json({ message: "Game is already over" });
+
+      if (game.gameMode === "online") {
+        const token = req.body.token;
+        const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
+        if (token !== expectedToken) {
+          return res.status(403).json({ message: "Not your turn" });
+        }
+      }
+
+      const { tileIndices } = req.body;
+      if (!Array.isArray(tileIndices) || tileIndices.length === 0) {
+        return res.status(400).json({ message: "Select at least one tile to swap" });
+      }
+
+      if (game.tileBag.length < tileIndices.length) {
+        return res.status(400).json({ message: "Not enough tiles in the bag to swap" });
+      }
+
+      const rack = game.currentPlayer === 1 ? [...game.player1Rack] : [...game.player2Rack];
+      const swappedLetters: string[] = [];
+      for (const idx of tileIndices) {
+        if (idx < 0 || idx >= rack.length) {
+          return res.status(400).json({ message: "Invalid tile index" });
+        }
+        swappedLetters.push(rack[idx]);
+      }
+
+      const { drawn, remaining: newBag } = drawTiles(game.tileBag, tileIndices.length);
+      const returnedBag = [...newBag, ...swappedLetters];
+
+      const newRack = rack.filter((_, i) => !tileIndices.includes(i));
+      newRack.push(...drawn);
+
+      const rackKey = game.currentPlayer === 1 ? "player1Rack" : "player2Rack";
+      const updatedGame = await storage.updateGame(game.id, {
+        [rackKey]: newRack,
+        tileBag: returnedBag,
+        currentPlayer: game.currentPlayer === 1 ? 2 : 1,
+        turnCount: game.turnCount + 1,
+      });
+
+      if (game.gameMode === "online") {
+        broadcastGameUpdate(game.id, { action: "swap" });
+      }
+
+      res.json(updatedGame);
+
+      if (game.gameMode === "ai" && game.currentPlayer === 1) {
+        setTimeout(async () => {
+          try {
+            await processAIMove(updatedGame.id);
+          } catch (err) {
+            console.error("AI move error:", err);
+          }
+        }, 1000 + Math.random() * 1500);
+      }
+    } catch (err) {
+      res.status(500).json({ message: "Failed to swap tiles" });
+    }
+  });
+
   app.post("/api/games/:id/resign", async (req, res) => {
     try {
       const game = await storage.getGame(req.params.id);

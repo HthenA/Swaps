@@ -10,7 +10,11 @@ interface GameBoardProps {
   invalidCells: Set<string>;
   lastMove: PlacedTile[] | null;
   onCellClick: (row: number, col: number) => void;
+  onDrop?: (row: number, col: number) => void;
   bonusUsage?: BonusUsageMap;
+  validWordCells?: Set<string>;
+  invalidWordCells?: Set<string>;
+  animatingCells?: Set<string>;
 }
 
 export function GameBoard({
@@ -20,7 +24,11 @@ export function GameBoard({
   invalidCells,
   lastMove,
   onCellClick,
+  onDrop,
   bonusUsage,
+  validWordCells,
+  invalidWordCells,
+  animatingCells,
 }: GameBoardProps) {
   const lastMoveSet = new Set((lastMove || []).map(t => `${t.row},${t.col}`));
 
@@ -36,6 +44,9 @@ export function GameBoard({
             const key = `${r},${c}`;
             const usage = bonusUsage?.[key];
             const isDepleted = usage ? usage.p1 && usage.p2 : false;
+            const isValid = validWordCells?.has(key) ?? false;
+            const isInvalidWord = invalidWordCells?.has(key) ?? false;
+            const isPartOfFormedWord = isValid || isInvalidWord;
             return (
               <BoardCellComponent
                 key={key}
@@ -47,7 +58,11 @@ export function GameBoard({
                 isInvalid={invalidCells.has(key)}
                 isLastMove={lastMoveSet.has(key)}
                 isDepleted={isDepleted}
+                isValidWord={isValid}
+                isPartOfFormedWord={isPartOfFormedWord}
+                isAnimating={animatingCells?.has(key) ?? false}
                 onClick={() => onCellClick(r, c)}
+                onDrop={onDrop}
               />
             );
           })
