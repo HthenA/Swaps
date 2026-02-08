@@ -446,6 +446,11 @@ export default function GamePage() {
     setInvalidCells(new Set());
   }, []);
 
+  const handleRecallTile = useCallback((row: number, col: number) => {
+    setPendingTiles(prev => prev.filter(t => !(t.row === row && t.col === col)));
+    setInvalidCells(new Set());
+  }, []);
+
   const handleShuffle = useCallback(() => {
     if (!game) return;
     const rack = game.currentPlayer === 1 ? [...game.player1Rack] : [...game.player2Rack];
@@ -657,6 +662,7 @@ export default function GamePage() {
             swapSelected={swapSelected}
             onDragStart={setDragRackIndex}
             onReorder={handleRackReorder}
+            onRecallFromBoard={handleRecallTile}
           />
 
           <GameControls

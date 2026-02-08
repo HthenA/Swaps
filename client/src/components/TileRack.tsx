@@ -11,14 +11,41 @@ interface TileRackProps {
   swapSelected?: Set<number>;
   onDragStart?: (index: number) => void;
   onReorder?: (fromIndex: number, toIndex: number) => void;
+  onRecallFromBoard?: (row: number, col: number) => void;
 }
 
-export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices, swapMode, swapSelected, onDragStart, onReorder }: TileRackProps) {
+export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices, swapMode, swapSelected, onDragStart, onReorder, onRecallFromBoard }: TileRackProps) {
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [boardDragOver, setBoardDragOver] = useState(false);
   const dragFromRef = useRef<number | null>(null);
 
   return (
-    <div className="flex items-center justify-center gap-1.5 sm:gap-2" data-testid="tile-rack">
+    <div
+      className={`flex items-center justify-center gap-1.5 sm:gap-2 p-1 rounded-lg transition-colors ${boardDragOver ? "ring-2 ring-primary bg-primary/10" : ""}`}
+      data-testid="tile-rack"
+      onDragOver={(e) => {
+        const hasBoardData = e.dataTransfer.types.includes("application/x-board-tile");
+        if (!hasBoardData) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        setBoardDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+        setBoardDragOver(false);
+      }}
+      onDrop={(e) => {
+        const boardData = e.dataTransfer.getData("application/x-board-tile");
+        if (boardData) {
+          e.preventDefault();
+          const [, fromRow, fromCol] = boardData.split(":").map(Number);
+          if (!isNaN(fromRow) && !isNaN(fromCol)) {
+            onRecallFromBoard?.(fromRow, fromCol);
+          }
+        }
+        setBoardDragOver(false);
+      }}
+    >
       {tiles.map((letter, i) => {
         const isUsed = usedIndices.has(i);
         const isSelected = selectedIndex === i;
