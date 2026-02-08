@@ -2,6 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
+@keyframes tile-fly-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-24px) scale(0.3);
+  }
+  50% {
+    opacity: 0.8;
+    transform: translateY(4px) scale(1.08);
+  }
+  70% {
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 /* LIGHT MODE */
 :root {
   --button-outline: rgba(0,0,0, .10);

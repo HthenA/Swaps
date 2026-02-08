@@ -17,6 +17,7 @@ interface BoardCellProps {
   isValidWord?: boolean;
   isPartOfFormedWord?: boolean;
   isAnimating?: boolean;
+  animationDelay?: number;
   onClick: () => void;
   onDrop?: (row: number, col: number) => void;
 }
@@ -33,6 +34,7 @@ export function BoardCellComponent({
   isValidWord,
   isPartOfFormedWord,
   isAnimating,
+  animationDelay = 0,
   onClick,
   onDrop,
 }: BoardCellProps) {
@@ -87,10 +89,13 @@ export function BoardCellComponent({
         ${isSelected ? "ring-2 ring-primary ring-offset-1 scale-105" : ""}
         ${isInvalid ? "ring-2 ring-destructive ring-offset-1 animate-pulse" : ""}
         ${isLastMove && !isPending ? "ring-1 ring-primary/40" : ""}
-        ${isAnimating ? "animate-bounce ring-2 ring-primary" : ""}
+        ${isAnimating ? "ring-2 ring-primary" : ""}
         ${!hasLetter ? "hover:brightness-110 active:brightness-95" : ""}
         ${dragOver ? "ring-2 ring-primary scale-105 brightness-110" : ""}
       `}
+      style={isAnimating ? {
+        animation: `tile-fly-in 0.5s ease-out ${animationDelay}ms both`,
+      } : undefined}
     >
       {hasLetter ? (
         <>

@@ -14,7 +14,7 @@ interface GameBoardProps {
   bonusUsage?: BonusUsageMap;
   validWordCells?: Set<string>;
   invalidWordCells?: Set<string>;
-  animatingCells?: Set<string>;
+  animatingCells?: Record<string, number>;
 }
 
 export function GameBoard({
@@ -60,7 +60,8 @@ export function GameBoard({
                 isDepleted={isDepleted}
                 isValidWord={isValid}
                 isPartOfFormedWord={isPartOfFormedWord}
-                isAnimating={animatingCells?.has(key) ?? false}
+                isAnimating={key in (animatingCells || {})}
+                animationDelay={animatingCells?.[key] ?? 0}
                 onClick={() => onCellClick(r, c)}
                 onDrop={onDrop}
               />

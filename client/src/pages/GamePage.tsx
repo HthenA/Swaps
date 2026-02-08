@@ -28,7 +28,7 @@ export default function GamePage() {
   const [copied, setCopied] = useState(false);
   const [swapMode, setSwapMode] = useState(false);
   const [swapSelected, setSwapSelected] = useState<Set<number>>(new Set());
-  const [animatingCells, setAnimatingCells] = useState<Set<string>>(new Set());
+  const [animatingCells, setAnimatingCells] = useState<Record<string, number>>({});
   const lastSeenTurnRef = useRef<number>(0);
   const [dragRackIndex, setDragRackIndex] = useState<number | null>(null);
 
@@ -61,17 +61,40 @@ export default function GamePage() {
     );
   }, [game?.gameMode, game?.currentPlayer, game?.isGameOver]);
 
+  const lastAnimatedTurnRef = useRef<number>(0);
+
   useEffect(() => {
     if (!game) return;
-    if (game.turnCount > lastSeenTurnRef.current) {
-      if (lastSeenTurnRef.current > 0 && game.lastMove && game.lastMove.length > 0) {
-        const cells = new Set(game.lastMove.map((t: PlacedTile) => `${t.row},${t.col}`));
-        setAnimatingCells(cells);
-        setTimeout(() => setAnimatingCells(new Set()), 2000);
-      }
-      lastSeenTurnRef.current = game.turnCount;
+    const turnCount = game.turnCount;
+    if (turnCount <= lastSeenTurnRef.current) return;
+
+    const hasOpponentMove = lastSeenTurnRef.current > 0 && game.lastMove && game.lastMove.length > 0;
+    const multi = game.gameMode === "online" || game.gameMode === "match";
+    const myNum = multi
+      ? ((game as any).playerNum || Number(storedPlayerNum) || 0)
+      : game.gameMode === "ai" ? 1 : game.currentPlayer;
+    const isMyTurnNow = multi
+      ? myNum === game.currentPlayer
+      : game.gameMode === "ai"
+        ? game.currentPlayer === 1
+        : false;
+
+    lastSeenTurnRef.current = turnCount;
+
+    if (hasOpponentMove && isMyTurnNow && game.lastMove && lastAnimatedTurnRef.current < turnCount) {
+      lastAnimatedTurnRef.current = turnCount;
+      const sorted = [...game.lastMove].sort((a: PlacedTile, b: PlacedTile) =>
+        a.row !== b.row ? a.row - b.row : a.col - b.col
+      );
+      const staggered: Record<string, number> = {};
+      sorted.forEach((t: PlacedTile, i: number) => {
+        staggered[`${t.row},${t.col}`] = i * 150;
+      });
+      setAnimatingCells(staggered);
+      const totalDuration = sorted.length * 150 + 2500;
+      setTimeout(() => setAnimatingCells({}), totalDuration);
     }
-  }, [game?.turnCount]);
+  }, [game?.turnCount, game?.lastMove, game?.currentPlayer]);
 
   const onWsUpdate = useCallback(() => {
     queryClient.invalidateQueries({ queryKey: gameQueryKey });
