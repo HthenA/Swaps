@@ -345,12 +345,25 @@ export default function GamePage() {
     setInvalidCells(new Set());
   }, [game, selectedRackIndex, currentRack, pendingTiles, isMyTurn, swapMode]);
 
-  const handleDrop = useCallback((row: number, col: number) => {
-    if (!game || game.isGameOver || !isMyTurn || swapMode || dragRackIndex === null) return;
+  const handleDrop = useCallback((row: number, col: number, dragData?: string) => {
+    if (!game || game.isGameOver || !isMyTurn || swapMode) return;
 
     const alreadyPlaced = pendingTiles.some(t => t.row === row && t.col === col);
     if (alreadyPlaced) return;
 
+    if (dragData?.startsWith("board:")) {
+      const [, fromRow, fromCol] = dragData.split(":").map(Number);
+      const tileIdx = pendingTiles.findIndex(t => t.row === fromRow && t.col === fromCol);
+      if (tileIdx >= 0) {
+        setPendingTiles(prev => prev.map((t, i) =>
+          i === tileIdx ? { ...t, row, col } : t
+        ));
+        setInvalidCells(new Set());
+      }
+      return;
+    }
+
+    if (dragRackIndex === null) return;
     if (usedRackIndices.has(dragRackIndex)) return;
 
     const letter = currentRack[dragRackIndex];
@@ -361,6 +374,38 @@ export default function GamePage() {
     setSelectedRackIndex(null);
     setInvalidCells(new Set());
   }, [game, dragRackIndex, currentRack, pendingTiles, isMyTurn, swapMode, usedRackIndices]);
+
+  const handleRackReorder = useCallback((fromIndex: number, toIndex: number) => {
+    if (!game) return;
+    const rackKey = game.currentPlayer === 1 ? "player1Rack" : "player2Rack";
+    const rack = [...(game.currentPlayer === 1 ? game.player1Rack : game.player2Rack)];
+    const [moved] = rack.splice(fromIndex, 1);
+    rack.splice(toIndex, 0, moved);
+    const updatedPending = pendingTiles.map(t => {
+      let newIdx = t.rackIndex;
+      if (t.rackIndex === fromIndex) {
+        newIdx = toIndex;
+      } else if (fromIndex < toIndex) {
+        if (t.rackIndex > fromIndex && t.rackIndex <= toIndex) newIdx = t.rackIndex - 1;
+      } else {
+        if (t.rackIndex >= toIndex && t.rackIndex < fromIndex) newIdx = t.rackIndex + 1;
+      }
+      return { ...t, rackIndex: newIdx };
+    });
+    setPendingTiles(updatedPending);
+    if (selectedRackIndex !== null) {
+      let newSelected = selectedRackIndex;
+      if (selectedRackIndex === fromIndex) {
+        newSelected = toIndex;
+      } else if (fromIndex < toIndex) {
+        if (selectedRackIndex > fromIndex && selectedRackIndex <= toIndex) newSelected = selectedRackIndex - 1;
+      } else {
+        if (selectedRackIndex >= toIndex && selectedRackIndex < fromIndex) newSelected = selectedRackIndex + 1;
+      }
+      setSelectedRackIndex(newSelected);
+    }
+    queryClient.setQueryData(gameQueryKey, { ...game, [rackKey]: rack });
+  }, [game, gameQueryKey, pendingTiles, selectedRackIndex]);
 
   const handleRackSelect = useCallback((index: number) => {
     if (swapMode) {
@@ -611,6 +656,7 @@ export default function GamePage() {
             swapMode={swapMode}
             swapSelected={swapSelected}
             onDragStart={setDragRackIndex}
+            onReorder={handleRackReorder}
           />
 
           <GameControls

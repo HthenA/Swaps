@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { TILE_POINTS } from "@shared/schema";
 
 interface TileRackProps {
@@ -9,15 +10,20 @@ interface TileRackProps {
   swapMode?: boolean;
   swapSelected?: Set<number>;
   onDragStart?: (index: number) => void;
+  onReorder?: (fromIndex: number, toIndex: number) => void;
 }
 
-export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices, swapMode, swapSelected, onDragStart }: TileRackProps) {
+export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices, swapMode, swapSelected, onDragStart, onReorder }: TileRackProps) {
+  const [dragFromIndex, setDragFromIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+
   return (
     <div className="flex items-center justify-center gap-1.5 sm:gap-2" data-testid="tile-rack">
       {tiles.map((letter, i) => {
         const isUsed = usedIndices.has(i);
         const isSelected = selectedIndex === i;
         const isSwapSelected = swapMode && swapSelected?.has(i);
+        const isDragTarget = dragOverIndex === i && dragFromIndex !== null && dragFromIndex !== i;
         return (
           <button
             key={`${i}-${letter}`}
@@ -28,8 +34,33 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
             onDragStart={(e) => {
               if (disabled || isUsed || swapMode) return;
               e.dataTransfer.setData("text/plain", String(i));
+              e.dataTransfer.setData("application/x-rack-tile", String(i));
               e.dataTransfer.effectAllowed = "move";
+              setDragFromIndex(i);
               onDragStart?.(i);
+            }}
+            onDragOver={(e) => {
+              if (dragFromIndex === null || dragFromIndex === i || isUsed) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+              setDragOverIndex(i);
+            }}
+            onDragLeave={() => {
+              if (dragOverIndex === i) setDragOverIndex(null);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const fromIdx = parseInt(e.dataTransfer.getData("application/x-rack-tile"), 10);
+              if (!isNaN(fromIdx) && fromIdx !== i && !isUsed) {
+                onReorder?.(fromIdx, i);
+              }
+              setDragFromIndex(null);
+              setDragOverIndex(null);
+            }}
+            onDragEnd={() => {
+              setDragFromIndex(null);
+              setDragOverIndex(null);
             }}
             className={`
               relative flex items-center justify-center
@@ -45,6 +76,7 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
                     ? "bg-primary text-primary-foreground scale-110 shadow-lg ring-2 ring-primary ring-offset-2 ring-offset-background"
                     : "bg-amber-100 dark:bg-amber-900/60 text-stone-900 dark:text-amber-100 hover:brightness-110 active:scale-95 cursor-pointer shadow-sm"
               }
+              ${isDragTarget ? "ring-2 ring-primary scale-105" : ""}
               ${!disabled && !isUsed && !swapMode ? "cursor-grab active:cursor-grabbing" : ""}
             `}
           >

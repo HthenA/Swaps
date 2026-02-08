@@ -19,7 +19,7 @@ interface BoardCellProps {
   isAnimating?: boolean;
   animationDelay?: number;
   onClick: () => void;
-  onDrop?: (row: number, col: number) => void;
+  onDrop?: (row: number, col: number, dragData?: string) => void;
 }
 
 export function BoardCellComponent({
@@ -62,6 +62,16 @@ export function BoardCellComponent({
     <button
       data-testid={`cell-${row}-${col}`}
       onClick={onClick}
+      draggable={isPending}
+      onDragStart={(e) => {
+        if (!isPending) {
+          e.preventDefault();
+          return;
+        }
+        e.dataTransfer.setData("text/plain", `board:${row}:${col}`);
+        e.dataTransfer.setData("application/x-board-tile", `${row}:${col}`);
+        e.dataTransfer.effectAllowed = "move";
+      }}
       onDragOver={(e) => {
         e.preventDefault();
         e.dataTransfer.dropEffect = "move";
@@ -71,7 +81,12 @@ export function BoardCellComponent({
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
-        onDrop?.(row, col);
+        const boardData = e.dataTransfer.getData("application/x-board-tile");
+        if (boardData) {
+          onDrop?.(row, col, `board:${boardData}`);
+        } else {
+          onDrop?.(row, col);
+        }
       }}
       className={`
         relative flex items-center justify-center
@@ -92,6 +107,7 @@ export function BoardCellComponent({
         ${isAnimating ? "ring-2 ring-primary" : ""}
         ${!hasLetter ? "hover:brightness-110 active:brightness-95" : ""}
         ${dragOver ? "ring-2 ring-primary scale-105 brightness-110" : ""}
+        ${isPending ? "cursor-grab active:cursor-grabbing" : ""}
       `}
       style={isAnimating ? {
         animation: `tile-fly-in 0.5s ease-out ${animationDelay}ms both`,

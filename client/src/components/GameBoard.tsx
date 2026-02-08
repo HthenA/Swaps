@@ -10,7 +10,7 @@ interface GameBoardProps {
   invalidCells: Set<string>;
   lastMove: PlacedTile[] | null;
   onCellClick: (row: number, col: number) => void;
-  onDrop?: (row: number, col: number) => void;
+  onDrop?: (row: number, col: number, dragData?: string) => void;
   bonusUsage?: BonusUsageMap;
   validWordCells?: Set<string>;
   invalidWordCells?: Set<string>;
