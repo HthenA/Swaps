@@ -38,7 +38,9 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
         const boardData = e.dataTransfer.getData("application/x-board-tile");
         if (boardData) {
           e.preventDefault();
-          const [, fromRow, fromCol] = boardData.split(":").map(Number);
+          const parts = boardData.split(":").map(Number);
+          const fromRow = parts[0];
+          const fromCol = parts[1];
           if (!isNaN(fromRow) && !isNaN(fromCol)) {
             onRecallFromBoard?.(fromRow, fromCol);
           }
