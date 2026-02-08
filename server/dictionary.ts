@@ -1,13 +1,12 @@
 import { readFileSync } from "fs";
-import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { join } from "path";
 
 let wordSet: Set<string> | null = null;
 
 export function loadDictionary(): Set<string> {
   if (wordSet) return wordSet;
   
-  const wordsPath = join(dirname(fileURLToPath(import.meta.url)), "words.txt");
+  const wordsPath = join(process.cwd(), "server", "words.txt");
   const content = readFileSync(wordsPath, "utf-8");
   wordSet = new Set(
     content
