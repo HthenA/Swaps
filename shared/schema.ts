@@ -3,15 +3,19 @@ import { pgTable, text, varchar, integer, jsonb, boolean, timestamp } from "driz
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export type GameMode = "local" | "online" | "ai";
+export * from "./models/auth";
+
+export type GameMode = "online" | "ai" | "match";
 export type AIDifficulty = "easy" | "medium" | "hard";
 
 export const games = pgTable("games", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  gameMode: text("game_mode").notNull().default("local").$type<GameMode>(),
+  gameMode: text("game_mode").notNull().default("online").$type<GameMode>(),
   aiDifficulty: text("ai_difficulty").$type<AIDifficulty>(),
   player1Name: text("player1_name").notNull().default("Player 1"),
   player2Name: text("player2_name").notNull().default("Player 2"),
+  player1UserId: varchar("player1_user_id"),
+  player2UserId: varchar("player2_user_id"),
   player1Token: text("player1_token"),
   player2Token: text("player2_token"),
   board: jsonb("board").notNull().$type<BoardCell[][]>(),
@@ -22,7 +26,10 @@ export const games = pgTable("games", {
   player2Score: integer("player2_score").notNull().default(0),
   currentPlayer: integer("current_player").notNull().default(1),
   turnCount: integer("turn_count").notNull().default(0),
+  consecutivePasses: integer("consecutive_passes").notNull().default(0),
   isGameOver: boolean("is_game_over").notNull().default(false),
+  winnerUserId: varchar("winner_user_id"),
+  winnerName: text("winner_name"),
   lastMove: jsonb("last_move").$type<PlacedTile[]>(),
   bonusUsage: jsonb("bonus_usage").notNull().$type<BonusUsageMap>().default({}),
   wordHistory: jsonb("word_history").notNull().$type<WordHistoryEntry[]>().default([]),

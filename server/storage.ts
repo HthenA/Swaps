@@ -1,6 +1,5 @@
-import { drizzle } from "drizzle-orm/node-postgres";
-import pg from "pg";
-import { eq } from "drizzle-orm";
+import { eq, and, or, desc, isNull, ne } from "drizzle-orm";
+import { db } from "./db";
 import {
   games,
   type Game,
@@ -13,11 +12,7 @@ import {
   generateToken,
 } from "@shared/schema";
 
-const pool = new pg.Pool({
-  connectionString: process.env.DATABASE_URL,
-});
-
-export const db = drizzle(pool);
+export { db };
 
 export interface IStorage {
   createGame(options: {
@@ -25,10 +20,15 @@ export interface IStorage {
     player2Name: string;
     gameMode: GameMode;
     aiDifficulty?: AIDifficulty;
+    player1UserId?: string;
+    player2UserId?: string;
   }): Promise<Game>;
   getGame(id: string): Promise<Game | undefined>;
   getGames(): Promise<Game[]>;
   updateGame(id: string, data: Partial<InsertGame>): Promise<Game>;
+  getActiveGamesForUser(userId: string): Promise<Game[]>;
+  getFinishedGamesForUser(userId: string): Promise<Game[]>;
+  findWaitingMatchGame(excludeUserId: string): Promise<Game | undefined>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -37,14 +37,17 @@ export class DatabaseStorage implements IStorage {
     player2Name: string;
     gameMode: GameMode;
     aiDifficulty?: AIDifficulty;
+    player1UserId?: string;
+    player2UserId?: string;
   }): Promise<Game> {
     const board = createEmptyBoard();
     const bag = createTileBag();
     const { drawn: p1Rack, remaining: bag1 } = drawTiles(bag, 7);
     const { drawn: p2Rack, remaining: bag2 } = drawTiles(bag1, 7);
 
-    const p1Token = options.gameMode === "online" ? generateToken() : null;
-    const p2Token = options.gameMode === "online" ? generateToken() : null;
+    const needsTokens = options.gameMode === "online" || options.gameMode === "match";
+    const p1Token = needsTokens ? generateToken() : null;
+    const p2Token = needsTokens ? generateToken() : null;
 
     const [game] = await db
       .insert(games)
@@ -53,6 +56,8 @@ export class DatabaseStorage implements IStorage {
         aiDifficulty: options.aiDifficulty || null,
         player1Name: options.player1Name,
         player2Name: options.player2Name,
+        player1UserId: options.player1UserId || null,
+        player2UserId: options.player2UserId || null,
         player1Token: p1Token,
         player2Token: p2Token,
         board,
@@ -67,6 +72,8 @@ export class DatabaseStorage implements IStorage {
         lastMove: null,
         bonusUsage: {},
         wordHistory: [],
+        winnerUserId: null,
+        winnerName: null,
       })
       .returning();
 
@@ -88,6 +95,55 @@ export class DatabaseStorage implements IStorage {
       .set(data)
       .where(eq(games.id, id))
       .returning();
+    return game;
+  }
+
+  async getActiveGamesForUser(userId: string): Promise<Game[]> {
+    return db
+      .select()
+      .from(games)
+      .where(
+        and(
+          eq(games.isGameOver, false),
+          or(
+            eq(games.player1UserId, userId),
+            eq(games.player2UserId, userId)
+          )
+        )
+      )
+      .orderBy(desc(games.createdAt));
+  }
+
+  async getFinishedGamesForUser(userId: string): Promise<Game[]> {
+    return db
+      .select()
+      .from(games)
+      .where(
+        and(
+          eq(games.isGameOver, true),
+          or(
+            eq(games.player1UserId, userId),
+            eq(games.player2UserId, userId)
+          )
+        )
+      )
+      .orderBy(desc(games.createdAt));
+  }
+
+  async findWaitingMatchGame(excludeUserId: string): Promise<Game | undefined> {
+    const [game] = await db
+      .select()
+      .from(games)
+      .where(
+        and(
+          eq(games.gameMode, "match"),
+          eq(games.isGameOver, false),
+          isNull(games.player2UserId),
+          ne(games.player1UserId, excludeUserId)
+        )
+      )
+      .orderBy(games.createdAt)
+      .limit(1);
     return game;
   }
 }

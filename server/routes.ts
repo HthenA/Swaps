@@ -6,7 +6,12 @@ import { generateAIMove } from "./aiEngine";
 import { loadDictionary, isValidWord } from "./dictionary";
 import { drawTiles } from "@shared/schema";
 import { setupWebSocket, broadcastGameUpdate } from "./websocket";
+import { isAuthenticated } from "./replit_integrations/auth";
+import { authStorage } from "./replit_integrations/auth";
 import type { PlacedTile, GameMode, AIDifficulty, WordHistoryEntry } from "@shared/schema";
+import { users } from "@shared/schema";
+import { db } from "./db";
+import { eq } from "drizzle-orm";
 
 export async function registerRoutes(
   httpServer: Server,
@@ -24,15 +29,84 @@ export async function registerRoutes(
     }
   });
 
+  app.get("/api/user/games/active", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const games = await storage.getActiveGamesForUser(userId);
+      const safeGames = games.map(g => ({
+        ...g,
+        player1Token: undefined,
+        player2Token: undefined,
+        player1Rack: g.player1UserId === userId ? g.player1Rack : g.player1Rack.map(() => "?"),
+        player2Rack: g.player2UserId === userId ? g.player2Rack : g.player2Rack.map(() => "?"),
+        tileBag: g.tileBag.map(() => "?"),
+        playerNum: g.player1UserId === userId ? 1 : 2,
+      }));
+      res.json(safeGames);
+    } catch (err) {
+      res.status(500).json({ message: "Failed to fetch active games" });
+    }
+  });
+
+  app.get("/api/user/games/history", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const games = await storage.getFinishedGamesForUser(userId);
+      const safeGames = games.map(g => ({
+        id: g.id,
+        gameMode: g.gameMode,
+        aiDifficulty: g.aiDifficulty,
+        player1Name: g.player1Name,
+        player2Name: g.player2Name,
+        player1Score: g.player1Score,
+        player2Score: g.player2Score,
+        player1UserId: g.player1UserId,
+        player2UserId: g.player2UserId,
+        winnerUserId: g.winnerUserId,
+        winnerName: g.winnerName,
+        isGameOver: g.isGameOver,
+        createdAt: g.createdAt,
+        playerNum: g.player1UserId === userId ? 1 : 2,
+      }));
+      res.json(safeGames);
+    } catch (err) {
+      res.status(500).json({ message: "Failed to fetch game history" });
+    }
+  });
+
+  app.post("/api/user/username", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { username } = req.body;
+      if (!username || typeof username !== "string" || username.trim().length < 2 || username.trim().length > 20) {
+        return res.status(400).json({ message: "Username must be 2-20 characters" });
+      }
+      const cleanUsername = username.trim();
+      const [existing] = await db.select().from(users).where(eq(users.username, cleanUsername));
+      if (existing && existing.id !== userId) {
+        return res.status(409).json({ message: "Username already taken" });
+      }
+      const [updated] = await db.update(users).set({ username: cleanUsername, updatedAt: new Date() }).where(eq(users.id, userId)).returning();
+      res.json(updated);
+    } catch (err) {
+      res.status(500).json({ message: "Failed to update username" });
+    }
+  });
+
   app.get("/api/games/:id", async (req, res) => {
     try {
       const game = await storage.getGame(req.params.id);
       if (!game) return res.status(404).json({ message: "Game not found" });
 
       const token = req.query.token as string | undefined;
+      const userId = (req as any).user?.claims?.sub;
 
-      if (game.gameMode === "online") {
-        const playerNum = token === game.player1Token ? 1 : token === game.player2Token ? 2 : 0;
+      if (game.gameMode === "online" || game.gameMode === "match") {
+        const playerNum = token === game.player1Token ? 1
+          : token === game.player2Token ? 2
+          : userId === game.player1UserId ? 1
+          : userId === game.player2UserId ? 2
+          : 0;
         const maskedGame = {
           ...game,
           player1Token: undefined,
@@ -51,23 +125,29 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/games", async (req, res) => {
+  app.post("/api/games", isAuthenticated, async (req: any, res) => {
     try {
-      const { player1Name, player2Name, gameMode, aiDifficulty } = req.body;
-      const mode = (gameMode || "local") as GameMode;
+      const userId = req.user.claims.sub;
+      const user = await authStorage.getUser(userId);
+      const displayName = user?.username || user?.firstName || "Player";
+      const { gameMode, aiDifficulty } = req.body;
+      const mode = (gameMode || "online") as GameMode;
 
       const game = await storage.createGame({
-        player1Name: player1Name || "Player 1",
-        player2Name: mode === "ai" ? (aiDifficulty === "hard" ? "HAL 9000" : aiDifficulty === "medium" ? "WordBot" : "Rookie Bot") : (player2Name || "Player 2"),
+        player1Name: displayName,
+        player2Name: mode === "ai"
+          ? (aiDifficulty === "hard" ? "HAL 9000" : aiDifficulty === "medium" ? "WordBot" : "Rookie Bot")
+          : "Waiting...",
         gameMode: mode,
         aiDifficulty: mode === "ai" ? (aiDifficulty || "medium") as AIDifficulty : undefined,
+        player1UserId: userId,
+        player2UserId: mode === "ai" ? "ai" : undefined,
       });
 
-      if (mode === "online") {
+      if (mode === "online" || mode === "match") {
         res.json({
-          game: { ...game, player2Rack: game.player2Rack.map(() => "?"), tileBag: game.tileBag.map(() => "?") },
+          game: { ...game, player2Rack: game.player2Rack.map(() => "?"), tileBag: game.tileBag.map(() => "?"), playerNum: 1 },
           player1Token: game.player1Token,
-          player2Token: game.player2Token,
         });
       } else {
         res.json(game);
@@ -77,27 +157,79 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/games/match", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const user = await authStorage.getUser(userId);
+      const displayName = user?.username || user?.firstName || "Player";
+
+      const waiting = await storage.findWaitingMatchGame(userId);
+      if (waiting) {
+        const updated = await storage.updateGame(waiting.id, {
+          player2UserId: userId,
+          player2Name: displayName,
+        });
+        res.json({
+          game: {
+            ...updated,
+            player1Rack: updated.player1Rack.map(() => "?"),
+            player1Token: undefined,
+            player2Token: undefined,
+            tileBag: updated.tileBag.map(() => "?"),
+            playerNum: 2,
+          },
+          player2Token: updated.player2Token,
+          matched: true,
+        });
+        broadcastGameUpdate(waiting.id, { action: "matched" });
+      } else {
+        const game = await storage.createGame({
+          player1Name: displayName,
+          player2Name: "Waiting...",
+          gameMode: "match",
+          player1UserId: userId,
+        });
+        res.json({
+          game: {
+            ...game,
+            player2Rack: game.player2Rack.map(() => "?"),
+            tileBag: game.tileBag.map(() => "?"),
+            playerNum: 1,
+          },
+          player1Token: game.player1Token,
+          matched: false,
+        });
+      }
+    } catch (err) {
+      res.status(500).json({ message: "Failed to find match" });
+    }
+  });
+
   app.post("/api/games/:id/join", async (req, res) => {
     try {
       const game = await storage.getGame(req.params.id);
       if (!game) return res.status(404).json({ message: "Game not found" });
-      if (game.gameMode !== "online") return res.status(400).json({ message: "Not an online game" });
+      if (game.gameMode !== "online" && game.gameMode !== "match") {
+        return res.status(400).json({ message: "Not a joinable game" });
+      }
 
       const { name, token } = req.body;
+      const userId = (req as any).user?.claims?.sub;
 
-      if (token === game.player1Token) {
+      if (token === game.player1Token || userId === game.player1UserId) {
         return res.json({ playerNum: 1, token: game.player1Token });
       }
-      if (token === game.player2Token) {
-        if (name && name !== game.player2Name) {
-          await storage.updateGame(game.id, { player2Name: name });
-        }
+      if (token === game.player2Token || userId === game.player2UserId) {
+        const updates: any = {};
+        if (name && name !== game.player2Name) updates.player2Name = name;
+        if (userId && !game.player2UserId) updates.player2UserId = userId;
+        if (Object.keys(updates).length > 0) await storage.updateGame(game.id, updates);
         return res.json({ playerNum: 2, token: game.player2Token });
       }
 
-      if (name) {
-        await storage.updateGame(game.id, { player2Name: name });
-      }
+      const updates: any = { player2UserId: userId || null };
+      if (name) updates.player2Name = name;
+      await storage.updateGame(game.id, updates);
       return res.json({ playerNum: 2, token: game.player2Token });
     } catch (err) {
       res.status(500).json({ message: "Failed to join game" });
@@ -110,10 +242,12 @@ export async function registerRoutes(
       if (!game) return res.status(404).json({ message: "Game not found" });
       if (game.isGameOver) return res.status(400).json({ message: "Game is already over" });
 
-      if (game.gameMode === "online") {
+      const userId = (req as any).user?.claims?.sub;
+      if (game.gameMode === "online" || game.gameMode === "match") {
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
-        if (token !== expectedToken) {
+        const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
+        if (token !== expectedToken && userId !== expectedUserId) {
           return res.status(403).json({ message: "Not your turn" });
         }
       }
@@ -168,6 +302,7 @@ export async function registerRoutes(
         tileBag: newBag,
         currentPlayer: game.currentPlayer === 1 ? 2 : 1,
         turnCount: game.turnCount + 1,
+        consecutivePasses: 0,
         lastMove: tiles,
         isGameOver,
         bonusUsage: newBonusUsage,
@@ -182,6 +317,18 @@ export async function registerRoutes(
         updateData.player2Score = newScore;
       }
 
+      if (isGameOver) {
+        const finalP1 = game.currentPlayer === 1 ? newScore : game.player1Score;
+        const finalP2 = game.currentPlayer === 2 ? newScore : game.player2Score;
+        if (finalP1 > finalP2) {
+          updateData.winnerUserId = game.player1UserId;
+          updateData.winnerName = game.player1Name;
+        } else if (finalP2 > finalP1) {
+          updateData.winnerUserId = game.player2UserId;
+          updateData.winnerName = game.player2Name;
+        }
+      }
+
       let updatedGame = await storage.updateGame(game.id, updateData);
 
       const responseData = {
@@ -190,7 +337,7 @@ export async function registerRoutes(
         totalScore: result.totalScore,
       };
 
-      if (game.gameMode === "online") {
+      if (game.gameMode === "online" || game.gameMode === "match") {
         broadcastGameUpdate(game.id, { action: "move" });
       }
 
@@ -217,26 +364,45 @@ export async function registerRoutes(
       if (!game) return res.status(404).json({ message: "Game not found" });
       if (game.isGameOver) return res.status(400).json({ message: "Game is already over" });
 
-      if (game.gameMode === "online") {
+      const userId = (req as any).user?.claims?.sub;
+      if (game.gameMode === "online" || game.gameMode === "match") {
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
-        if (token !== expectedToken) {
+        const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
+        if (token !== expectedToken && userId !== expectedUserId) {
           return res.status(403).json({ message: "Not your turn" });
         }
       }
 
-      const updatedGame = await storage.updateGame(game.id, {
+      const newConsecutivePasses = (game.consecutivePasses || 0) + 1;
+      const isGameOver = newConsecutivePasses >= 2;
+
+      const updateData: any = {
         currentPlayer: game.currentPlayer === 1 ? 2 : 1,
         turnCount: game.turnCount + 1,
-      });
+        consecutivePasses: newConsecutivePasses,
+      };
 
-      if (game.gameMode === "online") {
+      if (isGameOver) {
+        updateData.isGameOver = true;
+        if (game.player1Score > game.player2Score) {
+          updateData.winnerUserId = game.player1UserId;
+          updateData.winnerName = game.player1Name;
+        } else if (game.player2Score > game.player1Score) {
+          updateData.winnerUserId = game.player2UserId;
+          updateData.winnerName = game.player2Name;
+        }
+      }
+
+      const updatedGame = await storage.updateGame(game.id, updateData);
+
+      if (game.gameMode === "online" || game.gameMode === "match") {
         broadcastGameUpdate(game.id, { action: "pass" });
       }
 
       res.json(updatedGame);
 
-      if (game.gameMode === "ai" && game.currentPlayer === 1) {
+      if (!isGameOver && game.gameMode === "ai" && game.currentPlayer === 1) {
         setTimeout(async () => {
           try {
             await processAIMove(updatedGame.id);
@@ -256,10 +422,12 @@ export async function registerRoutes(
       if (!game) return res.status(404).json({ message: "Game not found" });
       if (game.isGameOver) return res.status(400).json({ message: "Game is already over" });
 
-      if (game.gameMode === "online") {
+      const userId = (req as any).user?.claims?.sub;
+      if (game.gameMode === "online" || game.gameMode === "match") {
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
-        if (token !== expectedToken) {
+        const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
+        if (token !== expectedToken && userId !== expectedUserId) {
           return res.status(403).json({ message: "Not your turn" });
         }
       }
@@ -294,9 +462,10 @@ export async function registerRoutes(
         tileBag: returnedBag,
         currentPlayer: game.currentPlayer === 1 ? 2 : 1,
         turnCount: game.turnCount + 1,
+        consecutivePasses: 0,
       });
 
-      if (game.gameMode === "online") {
+      if (game.gameMode === "online" || game.gameMode === "match") {
         broadcastGameUpdate(game.id, { action: "swap" });
       }
 
@@ -322,11 +491,22 @@ export async function registerRoutes(
       if (!game) return res.status(404).json({ message: "Game not found" });
       if (game.isGameOver) return res.status(400).json({ message: "Game is already over" });
 
+      const userId = (req as any).user?.claims?.sub;
+      let resigningPlayer = game.currentPlayer;
+      if (userId === game.player1UserId) resigningPlayer = 1;
+      else if (userId === game.player2UserId) resigningPlayer = 2;
+
+      const winnerNum = resigningPlayer === 1 ? 2 : 1;
+      const winnerUserId = winnerNum === 1 ? game.player1UserId : game.player2UserId;
+      const winnerName = winnerNum === 1 ? game.player1Name : game.player2Name;
+
       const updatedGame = await storage.updateGame(game.id, {
         isGameOver: true,
+        winnerUserId,
+        winnerName,
       });
 
-      if (game.gameMode === "online") {
+      if (game.gameMode === "online" || game.gameMode === "match") {
         broadcastGameUpdate(game.id, { action: "resign" });
       }
 
@@ -357,20 +537,46 @@ async function processAIMove(gameId: string): Promise<void> {
   );
 
   if (!aiTiles) {
-    await storage.updateGame(game.id, {
+    const newConsecutive = (game.consecutivePasses || 0) + 1;
+    const aiPassUpdate: any = {
       currentPlayer: 1,
       turnCount: game.turnCount + 1,
-    });
+      consecutivePasses: newConsecutive,
+    };
+    if (newConsecutive >= 2) {
+      aiPassUpdate.isGameOver = true;
+      if (game.player1Score > game.player2Score) {
+        aiPassUpdate.winnerUserId = game.player1UserId;
+        aiPassUpdate.winnerName = game.player1Name;
+      } else if (game.player2Score > game.player1Score) {
+        aiPassUpdate.winnerUserId = game.player2UserId;
+        aiPassUpdate.winnerName = game.player2Name;
+      }
+    }
+    await storage.updateGame(game.id, aiPassUpdate);
     broadcastGameUpdate(game.id, { action: "ai_pass" });
     return;
   }
 
   const result = validateAndScoreMove(game.board, aiTiles, game.player2Rack, 2, game.bonusUsage || {});
   if (!result.valid) {
-    await storage.updateGame(game.id, {
+    const newConsecutive = (game.consecutivePasses || 0) + 1;
+    const aiPassUpdate: any = {
       currentPlayer: 1,
       turnCount: game.turnCount + 1,
-    });
+      consecutivePasses: newConsecutive,
+    };
+    if (newConsecutive >= 2) {
+      aiPassUpdate.isGameOver = true;
+      if (game.player1Score > game.player2Score) {
+        aiPassUpdate.winnerUserId = game.player1UserId;
+        aiPassUpdate.winnerName = game.player1Name;
+      } else if (game.player2Score > game.player1Score) {
+        aiPassUpdate.winnerUserId = game.player2UserId;
+        aiPassUpdate.winnerName = game.player2Name;
+      }
+    }
+    await storage.updateGame(game.id, aiPassUpdate);
     broadcastGameUpdate(game.id, { action: "ai_pass" });
     return;
   }
@@ -408,18 +614,30 @@ async function processAIMove(gameId: string): Promise<void> {
     turnNumber: (game.wordHistory || []).length + 1,
   };
 
-  await storage.updateGame(game.id, {
+  const updateData: any = {
     board: newBoard,
     tileBag: newBag,
     player2Rack: newRack,
     player2Score: newScore,
     currentPlayer: 1,
     turnCount: game.turnCount + 1,
+    consecutivePasses: 0,
     lastMove: aiTiles,
     isGameOver,
     bonusUsage: newBonusUsage,
     wordHistory: [...(game.wordHistory || []), historyEntry],
-  });
+  };
 
+  if (isGameOver) {
+    if (game.player1Score > newScore) {
+      updateData.winnerUserId = game.player1UserId;
+      updateData.winnerName = game.player1Name;
+    } else if (newScore > game.player1Score) {
+      updateData.winnerUserId = game.player2UserId;
+      updateData.winnerName = game.player2Name;
+    }
+  }
+
+  await storage.updateGame(game.id, updateData);
   broadcastGameUpdate(game.id, { action: "ai_move" });
 }

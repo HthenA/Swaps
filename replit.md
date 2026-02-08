@@ -2,7 +2,7 @@
 
 ## Overview
 
-**OverWord** is a Scrabble-like word game with a unique "play-over" mechanic where players can place letters over existing tiles to change words. Built as a full-stack web application with three game modes: local pass-and-play, online multiplayer via shareable links, and single-player vs AI with easy/medium/hard difficulty levels. Features a 15x15 board with bonus squares, tile racks, scoring with multipliers, dictionary validation, and word history.
+**OverWord** is a Scrabble-like word game with a unique "play-over" mechanic where players can place letters over existing tiles to change words. Built as a full-stack web application with user authentication (Replit Auth) and three game modes: random matchmaking ("Match Me"), friend invites via shareable links, and single-player vs AI with easy/medium/hard difficulty levels. Features a 15x15 board with bonus squares, tile racks, scoring with multipliers, dictionary validation, word history, game history tracking with winners, and active game management.
 
 ## User Preferences
 
@@ -10,17 +10,23 @@ Preferred communication style: Simple, everyday language.
 
 ## Recent Changes
 
-- **Official Scrabble Dictionary**: Replaced custom dictionary with TWL06 (178k tournament-legal words)
+- **Replit Auth Integration**: Email/Google login with username support, session management
+- **Game Modes**: Match Me (random matchmaking), Invite Friend (shareable links), Play Computer (AI with difficulty)
+- **User Dashboard**: HomePage with active games (Your Turn / Their Turn), past games with winner highlights, play again
+- **Winner Tracking**: Games track winnerUserId and winnerName; displayed in game history
+- **Consecutive Pass Ending**: Game ends when both players pass consecutively
+- **Landing Page**: Hero image, feature cards, and login CTA for unauthenticated users
+- **JoinPage Auto-Join**: Authenticated users auto-join games; unauthenticated get login prompt
+- **Official Scrabble Dictionary**: TWL06 (178k tournament-legal words)
 - **Drag and Drop**: Tiles can be dragged from rack to board cells (in addition to click-to-place)
 - **Preview Score**: Shows "+X points" above controls when pending tiles form valid words
 - **Word Validity Outlines**: Green ring on pending tiles forming valid words, red ring for invalid words
-- **Tile Swap Feature**: Players can select tiles to swap from bag as a turn (Swap button in controls)
-- **AI Overlay Moves**: AI now considers overlaying existing letters to change words; prevents same-letter overlays
+- **Tile Swap Feature**: Players can select tiles to swap from bag as a turn
+- **AI Overlay Moves**: AI considers overlaying existing letters to change words
 - **AI Move Animation**: Board cells bounce briefly when AI places tiles
 - **Turn Banner**: Shows "Player played WORD for X pts" between turns
 - **Last-Turn Warning**: Yellow banner when tile bag is empty
-- **Local Turn Transition**: "Pass the device" screen hides opponent tiles between turns
-- **Same-Letter Overlay Prevention**: Can't place a letter over the same letter (must change the word)
+- **Same-Letter Overlay Prevention**: Can't place a letter over the same letter
 - **Bonus Square Fix**: Bonus squares properly tracked per player, can't be reused by same player
 
 ## System Architecture
@@ -58,12 +64,16 @@ Game logic runs both client-side (for validation feedback in `client/src/lib/gam
 
 API Routes:
 - `GET /api/games` — list all games
-- `GET /api/games/:id` — get a specific game (masks opponent rack for online games)
-- `POST /api/games` — create a new game (with player names, gameMode, aiDifficulty)
-- `POST /api/games/:id/move` — submit a move (place tiles); validates token for online games
-- `POST /api/games/:id/pass` — pass turn; validates token for online games
-- `POST /api/games/:id/resign` — resign; validates token for online games
-- `POST /api/games/:id/swap` — swap tiles from rack with bag as a turn; validates token for online games
+- `GET /api/games/:id` — get a specific game (masks opponent rack for online/match games)
+- `POST /api/games` — create a new game (with gameMode, aiDifficulty); requires auth
+- `POST /api/games/match` — find or create random match; requires auth
+- `GET /api/user/games/active` — get user's active games; requires auth
+- `GET /api/user/games/history` — get user's finished games; requires auth
+- `POST /api/user/username` — set/update username; requires auth
+- `POST /api/games/:id/move` — submit a move (place tiles); validates token or userId
+- `POST /api/games/:id/pass` — pass turn; validates token or userId; tracks consecutive passes
+- `POST /api/games/:id/resign` — resign; validates token or userId
+- `POST /api/games/:id/swap` — swap tiles from rack with bag as a turn
 - `POST /api/games/:id/join` — join an online game (returns seat token)
 - `GET /api/dictionary/check/:word` — check if a word is valid (returns {word, valid})
 

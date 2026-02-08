@@ -2,13 +2,12 @@ import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, useLocation } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import type { Game, PlacedTile, GameMode, AIDifficulty, WordHistoryEntry } from "@shared/schema";
+import type { Game, PlacedTile, WordHistoryEntry } from "@shared/schema";
 import { GameBoard } from "@/components/GameBoard";
 import { TileRack } from "@/components/TileRack";
 import { ScorePanel } from "@/components/ScorePanel";
 import { GameControls } from "@/components/GameControls";
 import { WordHistory } from "@/components/WordHistory";
-import { NewGameDialog } from "@/components/NewGameDialog";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,14 +15,13 @@ import { useToast } from "@/hooks/use-toast";
 import type { PendingTile } from "@/lib/gameLogic";
 import { validatePlacement, getFormedWords, calculateScore } from "@/lib/gameLogic";
 import { useGameWebSocket } from "@/lib/useWebSocket";
-import { Plus, RotateCcw, Copy, Check, Loader2, AlertTriangle, Eye } from "lucide-react";
+import { Loader2, Copy, Check, AlertTriangle, Home } from "lucide-react";
 
 export default function GamePage() {
   const { toast } = useToast();
   const params = useParams<{ id?: string }>();
   const [, setLocation] = useLocation();
   const [gameId, setGameId] = useState<string | null>(params.id || null);
-  const [showNewGame, setShowNewGame] = useState(false);
   const [selectedRackIndex, setSelectedRackIndex] = useState<number | null>(null);
   const [pendingTiles, setPendingTiles] = useState<PendingTile[]>([]);
   const [invalidCells, setInvalidCells] = useState<Set<string>>(new Set());
@@ -31,7 +29,6 @@ export default function GamePage() {
   const [swapMode, setSwapMode] = useState(false);
   const [swapSelected, setSwapSelected] = useState<Set<number>>(new Set());
   const [animatingCells, setAnimatingCells] = useState<Set<string>>(new Set());
-  const [turnRevealed, setTurnRevealed] = useState(false);
   const lastSeenTurnRef = useRef<number>(0);
   const [dragRackIndex, setDragRackIndex] = useState<number | null>(null);
 
@@ -73,7 +70,6 @@ export default function GamePage() {
         setTimeout(() => setAnimatingCells(new Set()), 2000);
       }
       lastSeenTurnRef.current = game.turnCount;
-      setTurnRevealed(false);
     }
   }, [game?.turnCount]);
 
@@ -82,7 +78,7 @@ export default function GamePage() {
   }, [gameId, playerToken]);
 
   useGameWebSocket(
-    game?.gameMode === "online" ? gameId : null,
+    (game?.gameMode === "online" || game?.gameMode === "match") ? gameId : null,
     playerToken,
     onWsUpdate
   );
@@ -94,42 +90,6 @@ export default function GamePage() {
       setSelectedRackIndex(null);
     }
   }, [params.id]);
-
-  const createGameMutation = useMutation({
-    mutationFn: async (options: {
-      player1Name: string;
-      player2Name: string;
-      gameMode: GameMode;
-      aiDifficulty?: AIDifficulty;
-    }) => {
-      const res = await apiRequest("POST", "/api/games", {
-        player1Name: options.player1Name,
-        player2Name: options.player2Name,
-        gameMode: options.gameMode,
-        aiDifficulty: options.aiDifficulty,
-      });
-      return res.json() as Promise<any>;
-    },
-    onSuccess: (data, variables) => {
-      const newGame = data.game || data;
-      const newId = newGame.id;
-      setGameId(newId);
-      setShowNewGame(false);
-      setPendingTiles([]);
-      lastSeenTurnRef.current = 0;
-
-      if (variables.gameMode === "online") {
-        localStorage.setItem(`game_token_${newId}`, data.player1Token);
-        localStorage.setItem(`game_player_${newId}`, "1");
-      }
-
-      setLocation(`/game/${newId}`);
-      queryClient.invalidateQueries({ queryKey: ["/api/games"] });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Error creating game", description: err.message, variant: "destructive" });
-    },
-  });
 
   const playMoveMutation = useMutation({
     mutationFn: async (tiles: PlacedTile[]) => {
@@ -211,24 +171,28 @@ export default function GamePage() {
     },
   });
 
-  const myPlayerNum = game?.gameMode === "online"
-    ? ((game as any).playerNum || Number(storedPlayerNum) || 0)
-    : game?.currentPlayer || 1;
+  const isMultiplayer = game?.gameMode === "online" || game?.gameMode === "match";
 
-  const isMyTurn = game?.gameMode === "online"
+  const myPlayerNum = isMultiplayer
+    ? ((game as any).playerNum || Number(storedPlayerNum) || 0)
+    : game?.gameMode === "ai"
+      ? 1
+      : game?.currentPlayer || 1;
+
+  const isMyTurn = isMultiplayer
     ? myPlayerNum === game?.currentPlayer
     : game?.gameMode === "ai"
       ? game?.currentPlayer === 1
       : true;
 
   const currentRack = game
-    ? game.currentPlayer === 1 ? game.player1Rack : game.player2Rack
+    ? (isMultiplayer
+        ? (myPlayerNum === 1 ? game.player1Rack : game.player2Rack)
+        : (game.currentPlayer === 1 ? game.player1Rack : game.player2Rack))
     : [];
 
   const usedRackIndices = new Set(pendingTiles.map(t => t.rackIndex));
 
-  const isLocalGame = game?.gameMode === "local";
-  const needsTurnScreen = isLocalGame && !turnRevealed && game && !game.isGameOver && game.turnCount > 0;
 
   const { validWordCells, invalidWordCells, previewScore, wordValidities } = useMemo(() => {
     if (!game || pendingTiles.length === 0) {
@@ -450,33 +414,8 @@ export default function GamePage() {
   }, [gameId, toast]);
 
   if (!gameId && !gameLoading) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen p-4 gap-6 bg-background">
-        <div className="flex flex-col items-center gap-2 text-center">
-          <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-foreground">
-            OverWord
-          </h1>
-          <p className="text-sm sm:text-base text-muted-foreground max-w-md">
-            A word game where you can play letters over existing tiles to transform words.
-            Change BREAD into DREAD, extend BLEED into BLEEDER, and outscore your opponent!
-          </p>
-        </div>
-        <Button
-          data-testid="button-new-game-landing"
-          size="lg"
-          onClick={() => setShowNewGame(true)}
-        >
-          <Plus className="w-5 h-5 mr-2" />
-          New Game
-        </Button>
-        <NewGameDialog
-          open={showNewGame}
-          onOpenChange={setShowNewGame}
-          onCreateGame={(opts) => createGameMutation.mutate(opts)}
-          isCreating={createGameMutation.isPending}
-        />
-      </div>
-    );
+    setLocation("/");
+    return null;
   }
 
   if (gameLoading || !game) {
@@ -493,41 +432,11 @@ export default function GamePage() {
   const currentPlayerName = game.currentPlayer === 1 ? game.player1Name : game.player2Name;
   const wordHistory: WordHistoryEntry[] = (game.wordHistory as WordHistoryEntry[]) || [];
   const isWaitingForAI = game.gameMode === "ai" && game.currentPlayer === 2 && !game.isGameOver;
-  const isWaitingForOpponent = game.gameMode === "online" && !isMyTurn && !game.isGameOver;
+  const isWaitingForOpponent = (game.gameMode === "online" || game.gameMode === "match") && !isMyTurn && !game.isGameOver;
   const showShareLink = game.gameMode === "online" && myPlayerNum === 1;
 
   const lastEntry = wordHistory.length > 0 ? wordHistory[wordHistory.length - 1] : null;
   const isLastTurnWarning = game.tileBag.length === 0 && !game.isGameOver;
-
-  if (needsTurnScreen) {
-    return (
-      <div className="flex flex-col items-center justify-center min-h-screen p-4 gap-6 bg-background">
-        <Card className="p-6 max-w-md text-center">
-          <div className="text-lg font-bold text-foreground mb-2">
-            Pass the device
-          </div>
-          <div className="text-2xl font-black text-primary mb-4">
-            {currentPlayerName}'s Turn
-          </div>
-          {lastEntry && (
-            <div className="text-sm text-muted-foreground mb-4" data-testid="text-last-play-banner">
-              {lastEntry.playerName} played{" "}
-              <span className="font-bold text-foreground">{lastEntry.words.join(", ")}</span>
-              {" "}for <span className="font-bold text-foreground">{lastEntry.score}</span> points
-            </div>
-          )}
-          <Button
-            onClick={() => setTurnRevealed(true)}
-            size="lg"
-            data-testid="button-reveal-tiles"
-          >
-            <Eye className="w-5 h-5 mr-2" />
-            I'm {currentPlayerName} - Show My Tiles
-          </Button>
-        </Card>
-      </div>
-    );
-  }
 
   return (
     <div className="flex flex-col items-center min-h-screen bg-background">
@@ -541,19 +450,19 @@ export default function GamePage() {
               vs {game.aiDifficulty === "hard" ? "HAL 9000" : game.aiDifficulty === "easy" ? "Rookie Bot" : "WordBot"}
             </span>
           )}
-          {game.gameMode === "online" && (
+          {(game.gameMode === "online" || game.gameMode === "match") && (
             <span className="text-xs text-muted-foreground px-2 py-1 bg-muted rounded-md" data-testid="badge-mode">
               Online
             </span>
           )}
           <Button
-            data-testid="button-new-game-header"
+            data-testid="button-home"
             variant="outline"
             size="sm"
-            onClick={() => setShowNewGame(true)}
+            onClick={() => setLocation("/")}
           >
-            <Plus className="w-4 h-4 mr-1" />
-            New
+            <Home className="w-4 h-4 mr-1" />
+            Home
           </Button>
         </div>
       </header>
@@ -591,7 +500,7 @@ export default function GamePage() {
           </Card>
         )}
 
-        {lastEntry && !game.isGameOver && !isLocalGame && (
+        {lastEntry && !game.isGameOver && (
           <div
             className="w-full max-w-[min(95vw,560px)] px-3 py-2 rounded-md bg-muted/50 text-center text-sm"
             data-testid="text-last-play-banner"
@@ -646,11 +555,11 @@ export default function GamePage() {
             <Button
               className="mt-3"
               size="sm"
-              onClick={() => setShowNewGame(true)}
+              onClick={() => setLocation("/")}
               data-testid="button-play-again"
             >
-              <RotateCcw className="w-4 h-4 mr-1.5" />
-              Play Again
+              <Home className="w-4 h-4 mr-1.5" />
+              Back to Home
             </Button>
           </Card>
         )}
@@ -710,12 +619,6 @@ export default function GamePage() {
         )}
       </main>
 
-      <NewGameDialog
-        open={showNewGame}
-        onOpenChange={setShowNewGame}
-        onCreateGame={(opts) => createGameMutation.mutate(opts)}
-        isCreating={createGameMutation.isPending}
-      />
     </div>
   );
 }
