@@ -27,7 +27,8 @@ Preferred communication style: Simple, everyday language.
 - **Turn Banner**: Shows "Player played WORD for X pts" between turns
 - **Last-Turn Warning**: Yellow banner when tile bag is empty
 - **Same-Letter Overlay Prevention**: Can't place a letter over the same letter
-- **Bonus Square Fix**: Bonus squares properly tracked per player, can't be reused by same player
+- **AI Rack Hidden**: Computer's tiles are hidden during AI games; tile rack always shows the human player's tiles
+- **Bonus Square First-Use-Only**: Bonus squares (DL, TL, DW, TW, star) can only be used once total; after first use, tiles on them display regular amber colors
 
 ## System Architecture
 
