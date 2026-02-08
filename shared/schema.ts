@@ -1,18 +1,121 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, integer, jsonb, boolean, timestamp } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
+export const games = pgTable("games", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+  player1Name: text("player1_name").notNull().default("Player 1"),
+  player2Name: text("player2_name").notNull().default("Player 2"),
+  board: jsonb("board").notNull().$type<BoardCell[][]>(),
+  player1Rack: jsonb("player1_rack").notNull().$type<string[]>(),
+  player2Rack: jsonb("player2_rack").notNull().$type<string[]>(),
+  tileBag: jsonb("tile_bag").notNull().$type<string[]>(),
+  player1Score: integer("player1_score").notNull().default(0),
+  player2Score: integer("player2_score").notNull().default(0),
+  currentPlayer: integer("current_player").notNull().default(1),
+  turnCount: integer("turn_count").notNull().default(0),
+  isGameOver: boolean("is_game_over").notNull().default(false),
+  lastMove: jsonb("last_move").$type<PlacedTile[]>(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+export const insertGameSchema = createInsertSchema(games).omit({
+  id: true,
+  createdAt: true,
 });
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export type InsertGame = z.infer<typeof insertGameSchema>;
+export type Game = typeof games.$inferSelect;
+
+export interface BoardCell {
+  letter: string | null;
+  bonus: BonusType;
+  owner: number | null;
+  isNew?: boolean;
+}
+
+export type BonusType = "none" | "dl" | "tl" | "dw" | "tw" | "star";
+
+export interface PlacedTile {
+  row: number;
+  col: number;
+  letter: string;
+  isOverlay: boolean;
+}
+
+export interface WordResult {
+  word: string;
+  score: number;
+  tiles: { row: number; col: number; letter: string }[];
+}
+
+export interface MoveResult {
+  valid: boolean;
+  words: WordResult[];
+  totalScore: number;
+  error?: string;
+}
+
+export const BOARD_SIZE = 15;
+
+export const TILE_POINTS: Record<string, number> = {
+  A: 1, B: 3, C: 3, D: 2, E: 1, F: 4, G: 2, H: 4, I: 1,
+  J: 8, K: 5, L: 1, M: 3, N: 1, O: 1, P: 3, Q: 10, R: 1,
+  S: 1, T: 1, U: 1, V: 4, W: 4, X: 8, Y: 4, Z: 10,
+};
+
+export const TILE_DISTRIBUTION: Record<string, number> = {
+  A: 9, B: 2, C: 2, D: 4, E: 12, F: 2, G: 3, H: 2, I: 9,
+  J: 1, K: 1, L: 4, M: 2, N: 6, O: 8, P: 2, Q: 1, R: 6,
+  S: 4, T: 6, U: 4, V: 2, W: 2, X: 1, Y: 2, Z: 1,
+};
+
+export function getBonusLayout(): BonusType[][] {
+  const b: BonusType[][] = Array.from({ length: 15 }, () =>
+    Array(15).fill("none")
+  );
+  const tw: [number, number][] = [[0,0],[0,7],[0,14],[7,0],[7,14],[14,0],[14,7],[14,14]];
+  const dw: [number, number][] = [[1,1],[2,2],[3,3],[4,4],[1,13],[2,12],[3,11],[4,10],
+    [13,1],[12,2],[11,3],[10,4],[13,13],[12,12],[11,11],[10,10]];
+  const tl: [number, number][] = [[1,5],[1,9],[5,1],[5,5],[5,9],[5,13],
+    [9,1],[9,5],[9,9],[9,13],[13,5],[13,9]];
+  const dl: [number, number][] = [[0,3],[0,11],[2,6],[2,8],[3,0],[3,7],[3,14],
+    [6,2],[6,6],[6,8],[6,12],[7,3],[7,11],
+    [8,2],[8,6],[8,8],[8,12],[11,0],[11,7],[11,14],
+    [12,6],[12,8],[14,3],[14,11]];
+
+  tw.forEach(([r,c]) => b[r][c] = "tw");
+  dw.forEach(([r,c]) => b[r][c] = "dw");
+  tl.forEach(([r,c]) => b[r][c] = "tl");
+  dl.forEach(([r,c]) => b[r][c] = "dl");
+  b[7][7] = "star";
+  return b;
+}
+
+export function createEmptyBoard(): BoardCell[][] {
+  const bonuses = getBonusLayout();
+  return bonuses.map(row =>
+    row.map(bonus => ({ letter: null, bonus, owner: null }))
+  );
+}
+
+export function createTileBag(): string[] {
+  const bag: string[] = [];
+  for (const [letter, count] of Object.entries(TILE_DISTRIBUTION)) {
+    for (let i = 0; i < count; i++) {
+      bag.push(letter);
+    }
+  }
+  for (let i = bag.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [bag[i], bag[j]] = [bag[j], bag[i]];
+  }
+  return bag;
+}
+
+export function drawTiles(bag: string[], count: number): { drawn: string[]; remaining: string[] } {
+  const drawn = bag.slice(0, Math.min(count, bag.length));
+  const remaining = bag.slice(drawn.length);
+  return { drawn, remaining };
+}
