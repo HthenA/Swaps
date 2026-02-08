@@ -69,6 +69,13 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
               onDragStart?.(i);
             }}
             onDragOver={(e) => {
+              const hasBoardData = e.dataTransfer.types.includes("application/x-board-tile");
+              if (hasBoardData) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                setBoardDragOver(true);
+                return;
+              }
               if (isUsed) return;
               const hasRackData = e.dataTransfer.types.includes("application/x-rack-tile");
               if (!hasRackData) return;
@@ -83,6 +90,15 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
             onDrop={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              const boardData = e.dataTransfer.getData("application/x-board-tile");
+              if (boardData) {
+                const parts = boardData.split(":").map(Number);
+                if (!isNaN(parts[0]) && !isNaN(parts[1])) {
+                  onRecallFromBoard?.(parts[0], parts[1]);
+                }
+                setBoardDragOver(false);
+                return;
+              }
               const fromIdx = parseInt(e.dataTransfer.getData("application/x-rack-tile"), 10);
               if (!isNaN(fromIdx) && fromIdx !== i && !isUsed) {
                 onReorder?.(fromIdx, i);
