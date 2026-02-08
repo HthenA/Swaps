@@ -10,7 +10,7 @@ export default function LandingPage() {
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-2 px-4 py-3">
           <div className="flex items-center gap-2">
             <Layers className="w-6 h-6 text-primary" />
-            <span className="text-xl font-black tracking-tight">OverWord</span>
+            <span className="text-xl font-black tracking-tight">ReWord</span>
           </div>
           <Button asChild data-testid="button-login-nav">
             <a href="/api/login">Log In</a>
@@ -31,7 +31,7 @@ export default function LandingPage() {
               Play Over. Change Words. Win.
             </h1>
             <p className="text-base sm:text-lg text-white/80 max-w-xl mx-auto mb-8">
-              OverWord is a word game where you can place letters over existing tiles to transform words.
+              ReWord is a word game where you can place letters over existing tiles to transform words.
               Turn BREAD into DREAD, extend BLEED into BLEEDER, and outscore your opponent.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
@@ -78,7 +78,7 @@ export default function LandingPage() {
       </section>
 
       <footer className="border-t border-border py-6 text-center text-xs text-muted-foreground">
-        OverWord &mdash; Built with Replit
+        ReWord &mdash; Built with Replit
       </footer>
     </div>
   );

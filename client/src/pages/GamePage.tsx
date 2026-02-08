@@ -465,7 +465,7 @@ export default function GamePage() {
     <div className="flex flex-col items-center min-h-screen bg-background">
       <header className="w-full flex items-center justify-between gap-2 px-3 py-2 border-b border-border">
         <h1 className="text-lg sm:text-xl font-black tracking-tight text-foreground">
-          OverWord
+          ReWord
         </h1>
         <div className="flex items-center gap-2">
           {game.gameMode === "ai" && (

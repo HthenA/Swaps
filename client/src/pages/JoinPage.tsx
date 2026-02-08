@@ -54,7 +54,7 @@ export default function JoinPage() {
       <div className="flex flex-col items-center justify-center min-h-screen p-4 gap-6 bg-background">
         <div className="flex flex-col items-center gap-2 text-center">
           <Layers className="w-10 h-10 text-primary" />
-          <h1 className="text-3xl font-black tracking-tight text-foreground">OverWord</h1>
+          <h1 className="text-3xl font-black tracking-tight text-foreground">ReWord</h1>
           <p className="text-sm text-muted-foreground max-w-md">
             You've been invited to play a word game! Log in to join.
           </p>

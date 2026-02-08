@@ -2,7 +2,7 @@
 
 ## Overview
 
-**OverWord** is a Scrabble-like word game with a unique "play-over" mechanic where players can place letters over existing tiles to change words. Built as a full-stack web application with user authentication (Replit Auth) and three game modes: random matchmaking ("Match Me"), friend invites via shareable links, and single-player vs AI with easy/medium/hard difficulty levels. Features a 15x15 board with bonus squares, tile racks, scoring with multipliers, dictionary validation, word history, game history tracking with winners, and active game management.
+**ReWord** is a Scrabble-like word game with a unique "play-over" mechanic where players can place letters over existing tiles to change words. Built as a full-stack web application with user authentication (Replit Auth) and three game modes: random matchmaking ("Match Me"), friend invites via shareable links, and single-player vs AI with easy/medium/hard difficulty levels. Features a 15x15 board with bonus squares, tile racks, scoring with multipliers, dictionary validation, word history, game history tracking with winners, and active game management.
 
 ## User Preferences
 
