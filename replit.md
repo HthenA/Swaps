@@ -32,6 +32,9 @@ Preferred communication style: Simple, everyday language.
 - **Blank Tiles**: 2 blank tiles (`?` in rack, shown as ★) — when placed, player is prompted for the letter it represents; scores 0 points but counts toward word formation
 - **End-Game Rack Penalty**: When the game ends (bag emptied + a player goes out, or two consecutive passes), each player's remaining rack tile values are deducted from their final score
 - **New Letter Distribution**: 92-tile bag with E×10, A×7, I×7, O×6, N/R/T×6, D/L/S/U×4, G×3, B/C/F/H/M/P/V/W/Y×2, J/K/Q/X/Z×1, blanks×2
+- **Letter Avatars**: Every player gets a colored circular avatar with the first letter of their username; color is hashed from name. Used in header, score panel, invitations, and game-invitation modal.
+- **Match Me Invitation Flow**: When a user clicks "Match Me", a fresh game opens for them alone. After they play the first word, the system picks a random other registered user and sends them an in-game invitation ("X wants to play with you. Accept game?"). The invitee sees a "Game Invitations" card on their dashboard with Accept/Decline buttons, or a modal if they navigate to the game URL. If declined, the game is deleted entirely and counts in neither player's win/loss record. While waiting for acceptance the inviter sees a "Waiting for X to accept..." banner.
+- **AI End-Game Play Again**: When a single-player AI game ends, the game-over card shows a "Play Again" button that immediately starts a fresh AI game with the same difficulty without going back to the home page.
 
 ## System Architecture
 

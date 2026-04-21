@@ -1,7 +1,8 @@
-import { eq, and, or, desc, isNull, ne } from "drizzle-orm";
+import { eq, and, or, desc, isNull, ne, sql, isNotNull } from "drizzle-orm";
 import { db } from "./db";
 import {
   games,
+  users,
   type Game,
   type InsertGame,
   type GameMode,
@@ -29,6 +30,8 @@ export interface IStorage {
   getActiveGamesForUser(userId: string): Promise<Game[]>;
   getFinishedGamesForUser(userId: string): Promise<Game[]>;
   findWaitingMatchGame(excludeUserId: string): Promise<Game | undefined>;
+  findRandomOpponentUserId(excludeUserId: string): Promise<{ id: string; username: string | null; firstName: string | null } | undefined>;
+  deleteGame(id: string): Promise<void>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -128,6 +131,20 @@ export class DatabaseStorage implements IStorage {
         )
       )
       .orderBy(desc(games.createdAt));
+  }
+
+  async findRandomOpponentUserId(excludeUserId: string): Promise<{ id: string; username: string | null; firstName: string | null } | undefined> {
+    const [u] = await db
+      .select({ id: users.id, username: users.username, firstName: users.firstName })
+      .from(users)
+      .where(and(ne(users.id, excludeUserId), isNotNull(users.username)))
+      .orderBy(sql`random()`)
+      .limit(1);
+    return u;
+  }
+
+  async deleteGame(id: string): Promise<void> {
+    await db.delete(games).where(eq(games.id, id));
   }
 
   async findWaitingMatchGame(excludeUserId: string): Promise<Game | undefined> {

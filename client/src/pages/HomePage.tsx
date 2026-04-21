@@ -32,6 +32,38 @@ import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 
 type GameWithPlayerNum = Game & { playerNum?: number };
 
+function letterFromName(name?: string | null): string {
+  if (!name) return "?";
+  const trimmed = name.trim();
+  if (!trimmed) return "?";
+  return trimmed[0].toUpperCase();
+}
+
+const AVATAR_COLORS = [
+  "bg-rose-500", "bg-orange-500", "bg-amber-500", "bg-lime-500",
+  "bg-emerald-500", "bg-teal-500", "bg-cyan-500", "bg-sky-500",
+  "bg-indigo-500", "bg-violet-500", "bg-fuchsia-500", "bg-pink-500",
+];
+
+export function colorForName(name?: string | null): string {
+  if (!name) return "bg-muted";
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return AVATAR_COLORS[hash % AVATAR_COLORS.length];
+}
+
+export function LetterAvatar({ name, size = "md" }: { name?: string | null; size?: "sm" | "md" | "lg" }) {
+  const dim = size === "sm" ? "w-7 h-7 text-xs" : size === "lg" ? "w-10 h-10 text-base" : "w-8 h-8 text-sm";
+  return (
+    <div
+      className={`${dim} rounded-full flex items-center justify-center font-bold text-white shrink-0 ${colorForName(name)}`}
+      data-testid={`avatar-${(name || "unknown").toLowerCase().replace(/\s+/g, "-")}`}
+    >
+      {letterFromName(name)}
+    </div>
+  );
+}
+
 export default function HomePage() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
@@ -52,6 +84,8 @@ export default function HomePage() {
   const { data: activeGames = [], isLoading: loadingActive } = useQuery<GameWithPlayerNum[]>({
     queryKey: ["/api/user/games/active"],
     enabled: !!user,
+    refetchInterval: 8000,
+    refetchOnWindowFocus: true,
   });
 
   const { data: pastGames = [], isLoading: loadingPast } = useQuery<GameWithPlayerNum[]>({
@@ -106,17 +140,29 @@ export default function HomePage() {
         localStorage.setItem(`game_token_${newId}`, data.player1Token);
         localStorage.setItem(`game_player_${newId}`, "1");
       }
-      if (data.player2Token) {
-        localStorage.setItem(`game_token_${newId}`, data.player2Token);
-        localStorage.setItem(`game_player_${newId}`, "2");
-      }
       queryClient.invalidateQueries({ queryKey: ["/api/user/games/active"] });
+      setLocation(`/game/${newId}`);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
 
-      if (data.matched) {
-        setLocation(`/game/${newId}`);
+  const respondInviteMutation = useMutation({
+    mutationFn: async ({ gameId, accept }: { gameId: string; accept: boolean }) => {
+      const res = await apiRequest("POST", `/api/games/${gameId}/respond-invite`, { accept });
+      return res.json();
+    },
+    onSuccess: (data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/user/games/active"] });
+      if (data.accepted) {
+        if (data.player2Token) {
+          localStorage.setItem(`game_token_${vars.gameId}`, data.player2Token);
+          localStorage.setItem(`game_player_${vars.gameId}`, "2");
+        }
+        setLocation(`/game/${vars.gameId}`);
       } else {
-        setWaitingGameId(newId);
-        toast({ title: "Waiting for opponent", description: "We'll match you when someone joins!" });
+        toast({ title: "Invitation declined" });
       }
     },
     onError: (err: Error) => {
@@ -134,14 +180,18 @@ export default function HomePage() {
   };
 
   const displayName = user?.username || user?.firstName || "Player";
-  const initials = (user?.firstName?.[0] || "").toUpperCase() + (user?.lastName?.[0] || "").toUpperCase();
 
-  const yourTurnGames = activeGames.filter(g => {
+  const pendingInvites = activeGames.filter(g => g.pendingInvite && g.playerNum === 2);
+  const playableGames = activeGames.filter(g => !g.pendingInvite || g.playerNum === 1);
+
+  const yourTurnGames = playableGames.filter(g => {
+    if (g.pendingInvite) return false;
     if (g.gameMode === "ai") return g.currentPlayer === 1;
     return g.playerNum === g.currentPlayer;
   });
 
-  const theirTurnGames = activeGames.filter(g => {
+  const theirTurnGames = playableGames.filter(g => {
+    if (g.pendingInvite) return true;
     if (!g.player2UserId || g.player2UserId === "Waiting...") return true;
     if (g.gameMode === "ai") return g.currentPlayer === 2;
     return g.playerNum !== g.currentPlayer;
@@ -187,10 +237,7 @@ export default function HomePage() {
           </div>
           <div className="flex items-center gap-3">
             <div className="flex items-center gap-2">
-              <Avatar className="w-8 h-8">
-                {user?.profileImageUrl && <AvatarImage src={user.profileImageUrl} />}
-                <AvatarFallback className="text-xs">{initials || "?"}</AvatarFallback>
-              </Avatar>
+              <LetterAvatar name={displayName} />
               <span className="text-sm font-medium text-foreground hidden sm:inline" data-testid="text-username">
                 {displayName}
               </span>
@@ -280,6 +327,49 @@ export default function HomePage() {
               </Button>
             </div>
           </Card>
+        )}
+
+        {pendingInvites.length > 0 && (
+          <section>
+            <h2 className="text-lg font-bold text-foreground mb-3">
+              Game Invitations
+            </h2>
+            <div className="flex flex-col gap-2">
+              {pendingInvites.map(g => (
+                <Card key={g.id} className="p-3 flex items-center gap-3" data-testid={`invite-${g.id}`}>
+                  <LetterAvatar name={g.player1Name} size="lg" />
+                  <div className="flex flex-col min-w-0 flex-1">
+                    <div className="text-sm text-foreground">
+                      <span className="font-bold">{g.player1Name}</span>{" "}
+                      wants to play with you
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      They've already played the first word.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => respondInviteMutation.mutate({ gameId: g.id, accept: false })}
+                      disabled={respondInviteMutation.isPending}
+                      data-testid={`button-decline-${g.id}`}
+                    >
+                      Decline
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => respondInviteMutation.mutate({ gameId: g.id, accept: true })}
+                      disabled={respondInviteMutation.isPending}
+                      data-testid={`button-accept-${g.id}`}
+                    >
+                      Accept
+                    </Button>
+                  </div>
+                </Card>
+              ))}
+            </div>
+          </section>
         )}
 
         {(loadingActive) ? (

@@ -15,12 +15,24 @@ import { useToast } from "@/hooks/use-toast";
 import type { PendingTile } from "@/lib/gameLogic";
 import { validatePlacement, getFormedWords, calculateScore } from "@/lib/gameLogic";
 import { useGameWebSocket } from "@/lib/useWebSocket";
-import { Loader2, Copy, Check, AlertTriangle, Home } from "lucide-react";
+import { Loader2, Copy, Check, AlertTriangle, Home, RotateCcw } from "lucide-react";
+import { LetterAvatar } from "@/pages/HomePage";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "@/components/ui/dialog";
+import { useAuth } from "@/hooks/use-auth";
 
 export default function GamePage() {
   const { toast } = useToast();
+  const { user } = useAuth();
   const params = useParams<{ id?: string }>();
   const [, setLocation] = useLocation();
+  const [showGameOverDialog, setShowGameOverDialog] = useState(false);
   const [gameId, setGameId] = useState<string | null>(params.id || null);
   const [selectedRackIndex, setSelectedRackIndex] = useState<number | null>(null);
   const [pendingTiles, setPendingTiles] = useState<PendingTile[]>([]);
@@ -194,7 +206,51 @@ export default function GamePage() {
     },
   });
 
+  const playAgainAIMutation = useMutation({
+    mutationFn: async () => {
+      const difficulty = game?.aiDifficulty || "medium";
+      const res = await apiRequest("POST", "/api/games", { gameMode: "ai", aiDifficulty: difficulty });
+      return res.json();
+    },
+    onSuccess: (data: any) => {
+      const newGame = data.game || data;
+      const newId = newGame.id;
+      queryClient.invalidateQueries({ queryKey: ["/api/user/games/active"] });
+      setShowGameOverDialog(false);
+      setLocation(`/game/${newId}`);
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
+
   const isMultiplayer = game?.gameMode === "online" || game?.gameMode === "match";
+  const isMatchInviteForMe = !!game && game.gameMode === "match" && game.pendingInvite && !!user && game.player2UserId === user.id;
+  const isWaitingForInviteResponse = !!game && game.gameMode === "match" && game.pendingInvite && !!user && game.player1UserId === user.id;
+  const isMatchAwaitingOpponentAssign = !!game && game.gameMode === "match" && !game.player2UserId && !game.pendingInvite && !!user && game.player1UserId === user.id;
+
+  const respondInviteMutation = useMutation({
+    mutationFn: async (accept: boolean) => {
+      const res = await apiRequest("POST", `/api/games/${gameId}/respond-invite`, { accept });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      if (data.accepted) {
+        if (data.player2Token && gameId) {
+          localStorage.setItem(`game_token_${gameId}`, data.player2Token);
+          localStorage.setItem(`game_player_${gameId}`, "2");
+        }
+        queryClient.invalidateQueries({ queryKey: gameQueryKey });
+        toast({ title: "Game accepted!" });
+      } else {
+        toast({ title: "Invitation declined" });
+        setLocation("/");
+      }
+    },
+    onError: (err: Error) => {
+      toast({ title: "Error", description: err.message, variant: "destructive" });
+    },
+  });
 
   const myPlayerNum = isMultiplayer
     ? ((game as any).playerNum || Number(storedPlayerNum) || 0)
@@ -588,6 +644,33 @@ export default function GamePage() {
           isGameOver={game.isGameOver}
         />
 
+        {isMatchAwaitingOpponentAssign && !game.isGameOver && (
+          <Card className="p-3 w-full max-w-[min(95vw,560px)] border-primary/30 bg-primary/5">
+            <div className="text-sm font-semibold text-foreground mb-1">
+              Play your first word
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Once you submit a word, we'll find a random opponent and invite them to play with you.
+            </p>
+          </Card>
+        )}
+
+        {isWaitingForInviteResponse && !game.isGameOver && (
+          <Card className="p-3 w-full max-w-[min(95vw,560px)] border-primary/30 bg-primary/5">
+            <div className="flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-primary shrink-0" />
+              <div className="flex flex-col">
+                <span className="text-sm font-semibold text-foreground">
+                  Waiting for {game.player2Name} to accept...
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  We invited them on your behalf. They can accept or decline.
+                </span>
+              </div>
+            </div>
+          </Card>
+        )}
+
         {showShareLink && !game.isGameOver && (
           <Card className="p-3 w-full max-w-[min(95vw,560px)]">
             <div className="flex items-center gap-2">
@@ -662,15 +745,28 @@ export default function GamePage() {
                   ? `${game.player2Name} wins!`
                   : "It's a tie!"}
             </div>
-            <Button
-              className="mt-3"
-              size="sm"
-              onClick={() => setLocation("/")}
-              data-testid="button-play-again"
-            >
-              <Home className="w-4 h-4 mr-1.5" />
-              Back to Home
-            </Button>
+            <div className="flex justify-center gap-2 mt-3">
+              {game.gameMode === "ai" && (
+                <Button
+                  size="sm"
+                  onClick={() => playAgainAIMutation.mutate()}
+                  disabled={playAgainAIMutation.isPending}
+                  data-testid="button-play-again-ai-inline"
+                >
+                  <RotateCcw className="w-4 h-4 mr-1.5" />
+                  Play Again
+                </Button>
+              )}
+              <Button
+                variant={game.gameMode === "ai" ? "outline" : "default"}
+                size="sm"
+                onClick={() => setLocation("/")}
+                data-testid="button-play-again"
+              >
+                <Home className="w-4 h-4 mr-1.5" />
+                Back to Home
+              </Button>
+            </div>
           </Card>
         )}
 
@@ -720,6 +816,42 @@ export default function GamePage() {
             previewScore={computedPreviewScore}
           />
         </div>
+
+        <Dialog open={isMatchInviteForMe} onOpenChange={() => {}}>
+          <DialogContent className="sm:max-w-sm" data-testid="dialog-game-invitation">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-3">
+                <LetterAvatar name={game.player1Name} size="lg" />
+                <span>Game invitation</span>
+              </DialogTitle>
+              <DialogDescription>
+                <span className="font-semibold text-foreground">{game.player1Name}</span> wants to play with you.
+                They've already played the first word.
+                <br /><br />
+                Accept the game?
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="flex-row gap-2 sm:gap-2">
+              <Button
+                variant="outline"
+                className="flex-1"
+                onClick={() => respondInviteMutation.mutate(false)}
+                disabled={respondInviteMutation.isPending}
+                data-testid="button-decline-invite"
+              >
+                Decline
+              </Button>
+              <Button
+                className="flex-1"
+                onClick={() => respondInviteMutation.mutate(true)}
+                disabled={respondInviteMutation.isPending}
+                data-testid="button-accept-invite"
+              >
+                Accept
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {wordHistory.length > 0 && (
           <Card className="w-full max-w-[min(95vw,560px)] p-3">

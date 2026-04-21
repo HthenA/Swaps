@@ -28,6 +28,7 @@ export const games = pgTable("games", {
   turnCount: integer("turn_count").notNull().default(0),
   consecutivePasses: integer("consecutive_passes").notNull().default(0),
   isGameOver: boolean("is_game_over").notNull().default(false),
+  pendingInvite: boolean("pending_invite").notNull().default(false),
   winnerUserId: varchar("winner_user_id"),
   winnerName: text("winner_name"),
   lastMove: jsonb("last_move").$type<PlacedTile[]>(),

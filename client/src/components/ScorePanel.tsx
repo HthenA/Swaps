@@ -1,4 +1,5 @@
-import { Trophy, User } from "lucide-react";
+import { Trophy } from "lucide-react";
+import { LetterAvatar } from "@/pages/HomePage";
 
 interface ScorePanelProps {
   player1Name: string;
@@ -75,13 +76,13 @@ function PlayerScore({
         ${isWinner ? "ring-2 ring-amber-400" : ""}
       `}
     >
-      <div className={`
-        flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-full
-        ${isActive ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}
-        ${isWinner ? "bg-amber-400 text-amber-900" : ""}
-      `}>
-        {isWinner ? <Trophy className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
-      </div>
+      {isWinner ? (
+        <div className="flex items-center justify-center w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-amber-400 text-amber-900 shrink-0">
+          <Trophy className="w-3.5 h-3.5" />
+        </div>
+      ) : (
+        <LetterAvatar name={name} size="sm" />
+      )}
       <div className="flex flex-col min-w-0">
         <span className={`text-xs sm:text-sm font-semibold truncate ${isActive ? "text-primary" : "text-foreground"}`}>
           {name}

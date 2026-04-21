@@ -163,45 +163,50 @@ export async function registerRoutes(
       const user = await authStorage.getUser(userId);
       const displayName = user?.username || user?.firstName || "Player";
 
-      const waiting = await storage.findWaitingMatchGame(userId);
-      if (waiting) {
-        const updated = await storage.updateGame(waiting.id, {
-          player2UserId: userId,
-          player2Name: displayName,
-        });
-        res.json({
-          game: {
-            ...updated,
-            player1Rack: updated.player1Rack.map(() => "?"),
-            player1Token: undefined,
-            player2Token: undefined,
-            tileBag: updated.tileBag.map(() => "?"),
-            playerNum: 2,
-          },
-          player2Token: updated.player2Token,
-          matched: true,
-        });
-        broadcastGameUpdate(waiting.id, { action: "matched" });
+      // New flow: P1 always starts a fresh "match" game alone and plays the first
+      // word. After the first move, the server picks a random opponent and sends
+      // them an in-game invitation that they can accept or decline.
+      const game = await storage.createGame({
+        player1Name: displayName,
+        player2Name: "Waiting...",
+        gameMode: "match",
+        player1UserId: userId,
+      });
+      res.json({
+        game: {
+          ...game,
+          player2Rack: game.player2Rack.map(() => "?"),
+          tileBag: game.tileBag.map(() => "?"),
+          playerNum: 1,
+        },
+        player1Token: game.player1Token,
+        matched: true,
+      });
+    } catch (err) {
+      res.status(500).json({ message: "Failed to start match game" });
+    }
+  });
+
+  app.post("/api/games/:id/respond-invite", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const game = await storage.getGame(req.params.id);
+      if (!game) return res.status(404).json({ message: "Game not found" });
+      if (!game.pendingInvite) return res.status(400).json({ message: "No pending invitation" });
+      if (game.player2UserId !== userId) return res.status(403).json({ message: "Not your invitation" });
+
+      const { accept } = req.body;
+      if (accept) {
+        const updated = await storage.updateGame(game.id, { pendingInvite: false });
+        broadcastGameUpdate(game.id, { action: "invite_accepted" });
+        return res.json({ accepted: true, game: updated, player2Token: updated.player2Token });
       } else {
-        const game = await storage.createGame({
-          player1Name: displayName,
-          player2Name: "Waiting...",
-          gameMode: "match",
-          player1UserId: userId,
-        });
-        res.json({
-          game: {
-            ...game,
-            player2Rack: game.player2Rack.map(() => "?"),
-            tileBag: game.tileBag.map(() => "?"),
-            playerNum: 1,
-          },
-          player1Token: game.player1Token,
-          matched: false,
-        });
+        await storage.deleteGame(game.id);
+        broadcastGameUpdate(game.id, { action: "invite_declined" });
+        return res.json({ accepted: false });
       }
     } catch (err) {
-      res.status(500).json({ message: "Failed to find match" });
+      res.status(500).json({ message: "Failed to respond to invitation" });
     }
   });
 
@@ -244,6 +249,9 @@ export async function registerRoutes(
 
       const userId = (req as any).user?.claims?.sub;
       if (game.gameMode === "online" || game.gameMode === "match") {
+        if (game.pendingInvite) {
+          return res.status(403).json({ message: "Waiting for opponent to accept the invitation" });
+        }
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
         const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
@@ -336,6 +344,23 @@ export async function registerRoutes(
         } else if (finalP2 > finalP1) {
           updateData.winnerUserId = game.player2UserId;
           updateData.winnerName = game.player2Name;
+        }
+      }
+
+      // Match Me: after the very first move, pick a random opponent and send
+      // them an invitation that they can accept or decline.
+      if (
+        game.gameMode === "match" &&
+        game.currentPlayer === 1 &&
+        game.turnCount === 0 &&
+        !game.player2UserId
+      ) {
+        const opponent = await storage.findRandomOpponentUserId(game.player1UserId || "");
+        if (opponent) {
+          const opponentName = opponent.username || opponent.firstName || "Player";
+          updateData.player2UserId = opponent.id;
+          updateData.player2Name = opponentName;
+          updateData.pendingInvite = true;
         }
       }
 
