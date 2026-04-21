@@ -128,7 +128,7 @@ export function TileRack({ tiles, selectedIndex, onSelect, disabled, usedIndices
               ${!disabled && !isUsed && !swapMode ? "cursor-grab active:cursor-grabbing" : ""}
             `}
           >
-            <span>{letter}</span>
+            <span className={letter === "?" ? "italic opacity-60" : ""}>{letter === "?" ? "★" : letter}</span>
             <span className="absolute bottom-[2px] right-[3px] text-[7px] sm:text-[8px] font-semibold opacity-60">
               {TILE_POINTS[letter] || 0}
             </span>

@@ -295,9 +295,13 @@ export default function GamePage() {
     let total = 0;
     let allValid = true;
 
+    const blankSet = new Set<string>(
+      pendingTiles.filter(t => t.isBlank).map(t => `${t.row},${t.col}`)
+    );
+
     for (const fw of formedWords) {
       const isValid = checkedWords.get(fw.word) ?? false;
-      const score = calculateScore(game.board, fw.tiles, game.currentPlayer, game.bonusUsage || {});
+      const score = calculateScore(game.board, fw.tiles, game.currentPlayer, game.bonusUsage || {}, blankSet);
       if (isValid) {
         total += score;
         fw.tiles.forEach(t => {
@@ -325,6 +329,17 @@ export default function GamePage() {
     };
   }, [game, pendingTiles, checkedWords]);
 
+  const promptBlankLetter = useCallback((): string | null => {
+    const input = window.prompt("This is a blank tile. Enter the letter it should represent (A-Z):");
+    if (!input) return null;
+    const letter = input.trim().toUpperCase();
+    if (!/^[A-Z]$/.test(letter)) {
+      toast({ title: "Invalid letter", description: "Please enter a single A-Z letter.", variant: "destructive" });
+      return null;
+    }
+    return letter;
+  }, [toast]);
+
   const handleCellClick = useCallback((row: number, col: number) => {
     if (!game || game.isGameOver || !isMyTurn || swapMode) return;
 
@@ -337,13 +352,22 @@ export default function GamePage() {
 
     if (selectedRackIndex === null) return;
 
-    const letter = currentRack[selectedRackIndex];
-    if (!letter) return;
+    const rackLetter = currentRack[selectedRackIndex];
+    if (!rackLetter) return;
 
-    setPendingTiles(prev => [...prev, { letter, row, col, rackIndex: selectedRackIndex }]);
+    let letter = rackLetter;
+    let isBlank = false;
+    if (rackLetter === "?") {
+      const chosen = promptBlankLetter();
+      if (!chosen) return;
+      letter = chosen;
+      isBlank = true;
+    }
+
+    setPendingTiles(prev => [...prev, { letter, row, col, rackIndex: selectedRackIndex, isBlank }]);
     setSelectedRackIndex(null);
     setInvalidCells(new Set());
-  }, [game, selectedRackIndex, currentRack, pendingTiles, isMyTurn, swapMode]);
+  }, [game, selectedRackIndex, currentRack, pendingTiles, isMyTurn, swapMode, promptBlankLetter]);
 
   const handleDrop = useCallback((row: number, col: number, dragData?: string) => {
     if (!game || game.isGameOver || !isMyTurn || swapMode) return;
@@ -366,14 +390,26 @@ export default function GamePage() {
     if (dragRackIndex === null) return;
     if (usedRackIndices.has(dragRackIndex)) return;
 
-    const letter = currentRack[dragRackIndex];
-    if (!letter) return;
+    const rackLetter = currentRack[dragRackIndex];
+    if (!rackLetter) return;
 
-    setPendingTiles(prev => [...prev, { letter, row, col, rackIndex: dragRackIndex }]);
+    let letter = rackLetter;
+    let isBlank = false;
+    if (rackLetter === "?") {
+      const chosen = promptBlankLetter();
+      if (!chosen) {
+        setDragRackIndex(null);
+        return;
+      }
+      letter = chosen;
+      isBlank = true;
+    }
+
+    setPendingTiles(prev => [...prev, { letter, row, col, rackIndex: dragRackIndex, isBlank }]);
     setDragRackIndex(null);
     setSelectedRackIndex(null);
     setInvalidCells(new Set());
-  }, [game, dragRackIndex, currentRack, pendingTiles, isMyTurn, swapMode, usedRackIndices]);
+  }, [game, dragRackIndex, currentRack, pendingTiles, isMyTurn, swapMode, usedRackIndices, promptBlankLetter]);
 
   const handleRackReorder = useCallback((fromIndex: number, toIndex: number) => {
     if (!game) return;
@@ -435,6 +471,7 @@ export default function GamePage() {
       col: t.col,
       letter: t.letter,
       isOverlay: game.board[t.row][t.col].letter !== null,
+      isBlank: t.isBlank,
     }));
 
     playMoveMutation.mutate(tiles);

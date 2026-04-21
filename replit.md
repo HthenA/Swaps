@@ -29,6 +29,9 @@ Preferred communication style: Simple, everyday language.
 - **Same-Letter Overlay Prevention**: Can't place a letter over the same letter
 - **AI Rack Hidden**: Computer's tiles are hidden during AI games; tile rack always shows the human player's tiles
 - **Bonus Square First-Use-Only**: Bonus squares (DL, TL, DW, TW, star) can only be used once total; after first use, tiles on them display regular amber colors
+- **Blank Tiles**: 2 blank tiles (`?` in rack, shown as ★) — when placed, player is prompted for the letter it represents; scores 0 points but counts toward word formation
+- **End-Game Rack Penalty**: When the game ends (bag emptied + a player goes out, or two consecutive passes), each player's remaining rack tile values are deducted from their final score
+- **New Letter Distribution**: 92-tile bag with E×10, A×7, I×7, O×6, N/R/T×6, D/L/S/U×4, G×3, B/C/F/H/M/P/V/W/Y×2, J/K/Q/X/Z×1, blanks×2
 
 ## System Architecture
 

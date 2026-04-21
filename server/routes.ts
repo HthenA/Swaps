@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import { validateAndScoreMove, updateBonusUsage } from "./gameEngine";
 import { generateAIMove } from "./aiEngine";
 import { loadDictionary, isValidWord } from "./dictionary";
-import { drawTiles } from "@shared/schema";
+import { drawTiles, computeRackPenalty } from "@shared/schema";
 import { setupWebSocket, broadcastGameUpdate } from "./websocket";
 import { isAuthenticated } from "./replit_integrations/auth";
 import { authStorage } from "./replit_integrations/auth";
@@ -269,6 +269,7 @@ export async function registerRoutes(
           ...newBoard[t.row][t.col],
           letter: t.letter,
           owner: game.currentPlayer,
+          isBlank: t.isBlank ? true : newBoard[t.row][t.col].isBlank,
         };
       });
 
@@ -318,8 +319,17 @@ export async function registerRoutes(
       }
 
       if (isGameOver) {
-        const finalP1 = game.currentPlayer === 1 ? newScore : game.player1Score;
-        const finalP2 = game.currentPlayer === 2 ? newScore : game.player2Score;
+        const moverScore = newScore;
+        const opponentScore = game.currentPlayer === 1 ? game.player2Score : game.player1Score;
+        const opponentRack = game.currentPlayer === 1 ? game.player2Rack : game.player1Rack;
+        const moverPenalty = computeRackPenalty(newRack);
+        const opponentPenalty = computeRackPenalty(opponentRack);
+        const finalMover = moverScore - moverPenalty;
+        const finalOpp = opponentScore - opponentPenalty;
+        const finalP1 = game.currentPlayer === 1 ? finalMover : finalOpp;
+        const finalP2 = game.currentPlayer === 1 ? finalOpp : finalMover;
+        updateData.player1Score = finalP1;
+        updateData.player2Score = finalP2;
         if (finalP1 > finalP2) {
           updateData.winnerUserId = game.player1UserId;
           updateData.winnerName = game.player1Name;
@@ -385,10 +395,14 @@ export async function registerRoutes(
 
       if (isGameOver) {
         updateData.isGameOver = true;
-        if (game.player1Score > game.player2Score) {
+        const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
+        const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
+        updateData.player1Score = finalP1;
+        updateData.player2Score = finalP2;
+        if (finalP1 > finalP2) {
           updateData.winnerUserId = game.player1UserId;
           updateData.winnerName = game.player1Name;
-        } else if (game.player2Score > game.player1Score) {
+        } else if (finalP2 > finalP1) {
           updateData.winnerUserId = game.player2UserId;
           updateData.winnerName = game.player2Name;
         }
@@ -545,10 +559,14 @@ async function processAIMove(gameId: string): Promise<void> {
     };
     if (newConsecutive >= 2) {
       aiPassUpdate.isGameOver = true;
-      if (game.player1Score > game.player2Score) {
+      const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
+      const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
+      aiPassUpdate.player1Score = finalP1;
+      aiPassUpdate.player2Score = finalP2;
+      if (finalP1 > finalP2) {
         aiPassUpdate.winnerUserId = game.player1UserId;
         aiPassUpdate.winnerName = game.player1Name;
-      } else if (game.player2Score > game.player1Score) {
+      } else if (finalP2 > finalP1) {
         aiPassUpdate.winnerUserId = game.player2UserId;
         aiPassUpdate.winnerName = game.player2Name;
       }
@@ -568,10 +586,14 @@ async function processAIMove(gameId: string): Promise<void> {
     };
     if (newConsecutive >= 2) {
       aiPassUpdate.isGameOver = true;
-      if (game.player1Score > game.player2Score) {
+      const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
+      const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
+      aiPassUpdate.player1Score = finalP1;
+      aiPassUpdate.player2Score = finalP2;
+      if (finalP1 > finalP2) {
         aiPassUpdate.winnerUserId = game.player1UserId;
         aiPassUpdate.winnerName = game.player1Name;
-      } else if (game.player2Score > game.player1Score) {
+      } else if (finalP2 > finalP1) {
         aiPassUpdate.winnerUserId = game.player2UserId;
         aiPassUpdate.winnerName = game.player2Name;
       }
@@ -587,6 +609,7 @@ async function processAIMove(gameId: string): Promise<void> {
       ...newBoard[t.row][t.col],
       letter: t.letter,
       owner: 2,
+      isBlank: t.isBlank ? true : newBoard[t.row][t.col].isBlank,
     };
   });
 
@@ -629,10 +652,14 @@ async function processAIMove(gameId: string): Promise<void> {
   };
 
   if (isGameOver) {
-    if (game.player1Score > newScore) {
+    const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
+    const finalP2 = newScore - computeRackPenalty(newRack);
+    updateData.player1Score = finalP1;
+    updateData.player2Score = finalP2;
+    if (finalP1 > finalP2) {
       updateData.winnerUserId = game.player1UserId;
       updateData.winnerName = game.player1Name;
-    } else if (newScore > game.player1Score) {
+    } else if (finalP2 > finalP1) {
       updateData.winnerUserId = game.player2UserId;
       updateData.winnerName = game.player2Name;
     }

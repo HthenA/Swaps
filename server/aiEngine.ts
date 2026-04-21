@@ -16,7 +16,8 @@ export function generateAIMove(
   bonusUsage: BonusUsageMap,
   difficulty: AIDifficulty
 ): PlacedTile[] | null {
-  const moves = findAllMoves(board, rack, currentPlayer, bonusUsage);
+  const usableRack = rack.filter(l => l !== "?");
+  const moves = findAllMoves(board, usableRack, currentPlayer, bonusUsage);
 
   if (moves.length === 0) return null;
 

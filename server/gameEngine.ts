@@ -15,9 +15,12 @@ export function validateAndScoreMove(
 
   const rackCopy = [...playerRack];
   for (const tile of placedTiles) {
-    const idx = rackCopy.indexOf(tile.letter);
+    const needed = tile.isBlank ? "?" : tile.letter;
+    const idx = rackCopy.indexOf(needed);
     if (idx === -1) {
-      return { valid: false, words: [], totalScore: 0, error: `You don't have the letter "${tile.letter}" in your rack` };
+      return { valid: false, words: [], totalScore: 0, error: tile.isBlank
+        ? `You don't have a blank tile in your rack`
+        : `You don't have the letter "${tile.letter}" in your rack` };
     }
     rackCopy.splice(idx, 1);
   }
@@ -27,7 +30,7 @@ export function validateAndScoreMove(
       return { valid: false, words: [], totalScore: 0, error: "Tile placement out of bounds" };
     }
     const existingLetter = board[tile.row][tile.col].letter;
-    if (existingLetter !== null && existingLetter === tile.letter) {
+    if (existingLetter !== null && existingLetter === tile.letter && !tile.isBlank) {
       return { valid: false, words: [], totalScore: 0, error: `Cannot place "${tile.letter}" over the same letter` };
     }
   }
@@ -97,6 +100,10 @@ export function validateAndScoreMove(
 
   const placedSet = new Set(placedTiles.map(t => `${t.row},${t.col}`));
 
+  const blankSet = new Set<string>();
+  placedTiles.forEach(t => { if (t.isBlank) blankSet.add(`${t.row},${t.col}`); });
+  board.forEach((row, r) => row.forEach((cell, c) => { if (cell.isBlank) blankSet.add(`${r},${c}`); }));
+
   function getWord(startRow: number, startCol: number, dir: "h" | "v"): WordResult | null {
     let sr = startRow, sc = startCol;
     if (dir === "h") {
@@ -109,7 +116,7 @@ export function validateAndScoreMove(
       }
       if (tiles.length < 2) return null;
       const word = tiles.map(t => t.letter).join("");
-      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage);
+      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage, blankSet);
       return { word, score, tiles };
     } else {
       while (sr > 0 && tempBoard[sr - 1][sc]) sr--;
@@ -121,7 +128,7 @@ export function validateAndScoreMove(
       }
       if (tiles.length < 2) return null;
       const word = tiles.map(t => t.letter).join("");
-      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage);
+      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage, blankSet);
       return { word, score, tiles };
     }
   }
@@ -186,7 +193,8 @@ function calculateWordScore(
   tiles: { row: number; col: number; letter: string }[],
   placedSet: Set<string>,
   currentPlayer: number,
-  bonusUsage: BonusUsageMap
+  bonusUsage: BonusUsageMap,
+  blankSet: Set<string> = new Set()
 ): number {
   let wordScore = 0;
   let wordMultiplier = 1;
@@ -194,7 +202,8 @@ function calculateWordScore(
   tiles.forEach(t => {
     const cell = board[t.row][t.col];
     const isNewlyPlaced = placedSet.has(`${t.row},${t.col}`);
-    let letterScore = TILE_POINTS[t.letter] || 0;
+    const isBlankTile = blankSet.has(`${t.row},${t.col}`);
+    let letterScore = isBlankTile ? 0 : (TILE_POINTS[t.letter] || 0);
 
     if (isNewlyPlaced && canUseBonus(t.row, t.col, currentPlayer, bonusUsage, cell.bonus)) {
       const bonus = cell.bonus;

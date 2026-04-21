@@ -6,6 +6,7 @@ export interface PendingTile {
   row: number;
   col: number;
   rackIndex: number;
+  isBlank?: boolean;
 }
 
 export function validatePlacement(
@@ -154,14 +155,16 @@ export function calculateScore(
   board: BoardCell[][],
   wordTiles: { row: number; col: number; letter: string; isNew: boolean }[],
   currentPlayer?: number,
-  bonusUsage?: BonusUsageMap
+  bonusUsage?: BonusUsageMap,
+  blankSet?: Set<string>
 ): number {
   let wordScore = 0;
   let wordMultiplier = 1;
 
   wordTiles.forEach(t => {
     const cell = board[t.row][t.col];
-    let letterScore = TILE_POINTS[t.letter] || 0;
+    const isBlankTile = blankSet?.has(`${t.row},${t.col}`) || (!t.isNew && cell.isBlank);
+    let letterScore = isBlankTile ? 0 : (TILE_POINTS[t.letter] || 0);
 
     if (t.isNew) {
       let canUse = true;
