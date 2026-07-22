@@ -1,6 +1,6 @@
 import type { BoardCell, PlacedTile, AIDifficulty, BonusUsageMap } from "@shared/schema";
 import { BOARD_SIZE, TILE_POINTS } from "@shared/schema";
-import { isValidWord, getDictionary } from "./dictionary";
+import { loadDictionary } from "./dictionary";
 import { validateAndScoreMove } from "./gameEngine";
 
 interface AIMove {
@@ -64,7 +64,7 @@ function findFirstMoves(
   bonusUsage: BonusUsageMap,
   moves: AIMove[]
 ): void {
-  const dict = getDictionary();
+  const dict = loadDictionary();
   const rackLetters = rack.join("");
 
   for (let len = 2; len <= Math.min(rack.length, 7); len++) {
@@ -128,11 +128,12 @@ function findExtensionMoves(
     }
   }
 
-  const dict = getDictionary();
+  const maxLen = Math.min(rack.length, 4);
+  const arrangementsByLength = getArrangementsByLength(rack, maxLen);
 
   for (const anchor of anchors) {
-    tryPlaceAtAnchor(board, rack, anchor.row, anchor.col, "h", dict, currentPlayer, bonusUsage, moves);
-    tryPlaceAtAnchor(board, rack, anchor.row, anchor.col, "v", dict, currentPlayer, bonusUsage, moves);
+    tryPlaceAtAnchor(board, rack, arrangementsByLength, anchor.row, anchor.col, "h", currentPlayer, bonusUsage, moves);
+    tryPlaceAtAnchor(board, rack, arrangementsByLength, anchor.row, anchor.col, "v", currentPlayer, bonusUsage, moves);
 
     if (moves.length > 500) break;
   }
@@ -165,93 +166,76 @@ function findExtensionMoves(
   }
 }
 
+// Every arrangement here is already a valid subset/ordering of the rack (by
+// construction — see getArrangementsByLength), so placements built from it
+// never need to re-check letter availability against the rack.
 function tryPlaceAtAnchor(
   board: BoardCell[][],
   rack: string[],
+  arrangementsByLength: Map<number, string[][]>,
   anchorRow: number,
   anchorCol: number,
   dir: "h" | "v",
-  dict: Set<string>,
   currentPlayer: number,
   bonusUsage: BonusUsageMap,
   moves: AIMove[]
 ): void {
-  for (let len = 1; len <= Math.min(rack.length, 4); len++) {
-    const combos = getCombinations(rack, len);
-
-    for (const combo of combos) {
-      const perms = getPermutations(combo);
-      const seenArrangements = new Set<string>();
-
-      for (const perm of perms) {
-        const key = perm.join("");
-        if (seenArrangements.has(key)) continue;
-        seenArrangements.add(key);
-
+  for (const [len, arrangements] of Array.from(arrangementsByLength.entries())) {
+    for (const perm of arrangements) {
+      for (let offset = 0; offset < len; offset++) {
+        const startRow = dir === "h" ? anchorRow : anchorRow - offset;
+        const startCol = dir === "h" ? anchorCol - offset : anchorCol;
         if (dir === "h") {
-          for (let offset = 0; offset < len; offset++) {
-            const startCol = anchorCol - offset;
-            if (startCol < 0 || startCol + len - 1 >= BOARD_SIZE) continue;
-
-            let valid = true;
-            const tiles: PlacedTile[] = [];
-            const usedRack = [...rack];
-            for (let i = 0; i < len; i++) {
-              const col = startCol + i;
-              if (board[anchorRow][col].letter !== null) {
-                valid = false;
-                break;
-              }
-              const rIdx = usedRack.indexOf(perm[i]);
-              if (rIdx === -1) { valid = false; break; }
-              usedRack.splice(rIdx, 1);
-              tiles.push({ row: anchorRow, col, letter: perm[i], isOverlay: false });
-            }
-            if (!valid) continue;
-
-            const result = validateAndScoreMove(board, tiles, rack, currentPlayer, bonusUsage);
-            if (result.valid) {
-              moves.push({
-                tiles,
-                score: result.totalScore,
-                words: result.words.map(w => w.word),
-              });
-            }
-          }
+          if (startCol < 0 || startCol + len - 1 >= BOARD_SIZE) continue;
         } else {
-          for (let offset = 0; offset < len; offset++) {
-            const startRow = anchorRow - offset;
-            if (startRow < 0 || startRow + len - 1 >= BOARD_SIZE) continue;
+          if (startRow < 0 || startRow + len - 1 >= BOARD_SIZE) continue;
+        }
 
-            let valid = true;
-            const tiles: PlacedTile[] = [];
-            const usedRack = [...rack];
-            for (let i = 0; i < len; i++) {
-              const row = startRow + i;
-              if (board[row][anchorCol].letter !== null) {
-                valid = false;
-                break;
-              }
-              const rIdx = usedRack.indexOf(perm[i]);
-              if (rIdx === -1) { valid = false; break; }
-              usedRack.splice(rIdx, 1);
-              tiles.push({ row, col: anchorCol, letter: perm[i], isOverlay: false });
-            }
-            if (!valid) continue;
+        let blocked = false;
+        const tiles: PlacedTile[] = [];
+        for (let i = 0; i < len; i++) {
+          const row = dir === "h" ? startRow : startRow + i;
+          const col = dir === "h" ? startCol + i : startCol;
+          if (board[row][col].letter !== null) { blocked = true; break; }
+          tiles.push({ row, col, letter: perm[i], isOverlay: false });
+        }
+        if (blocked) continue;
 
-            const result = validateAndScoreMove(board, tiles, rack, currentPlayer, bonusUsage);
-            if (result.valid) {
-              moves.push({
-                tiles,
-                score: result.totalScore,
-                words: result.words.map(w => w.word),
-              });
-            }
-          }
+        const result = validateAndScoreMove(board, tiles, rack, currentPlayer, bonusUsage);
+        if (result.valid) {
+          moves.push({
+            tiles,
+            score: result.totalScore,
+            words: result.words.map(w => w.word),
+          });
+        }
+      }
+      if (moves.length > 500) return;
+    }
+  }
+}
+
+// Rack letter arrangements only depend on the rack, not on board position —
+// computing them once per AI turn (instead of per anchor square) avoids
+// redoing the same combinatorial work hundreds of times.
+function getArrangementsByLength(rack: string[], maxLen: number): Map<number, string[][]> {
+  const arrangementsByLength = new Map<number, string[][]>();
+  for (let len = 1; len <= maxLen; len++) {
+    const combos = getCombinations(rack, len);
+    const seen = new Set<string>();
+    const arrangements: string[][] = [];
+    for (const combo of combos) {
+      for (const perm of getPermutations(combo)) {
+        const key = perm.join("");
+        if (!seen.has(key)) {
+          seen.add(key);
+          arrangements.push(perm);
         }
       }
     }
+    arrangementsByLength.set(len, arrangements);
   }
+  return arrangementsByLength;
 }
 
 function getCombinations(arr: string[], len: number): string[][] {

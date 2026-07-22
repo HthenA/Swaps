@@ -105,32 +105,26 @@ export function validateAndScoreMove(
   board.forEach((row, r) => row.forEach((cell, c) => { if (cell.isBlank) blankSet.add(`${r},${c}`); }));
 
   function getWord(startRow: number, startCol: number, dir: "h" | "v"): WordResult | null {
-    let sr = startRow, sc = startCol;
-    if (dir === "h") {
-      while (sc > 0 && tempBoard[sr][sc - 1]) sc--;
-      const tiles: { row: number; col: number; letter: string }[] = [];
-      let c = sc;
-      while (c < BOARD_SIZE && tempBoard[sr][c]) {
-        tiles.push({ row: sr, col: c, letter: tempBoard[sr][c]! });
-        c++;
-      }
-      if (tiles.length < 2) return null;
-      const word = tiles.map(t => t.letter).join("");
-      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage, blankSet);
-      return { word, score, tiles };
-    } else {
-      while (sr > 0 && tempBoard[sr - 1][sc]) sr--;
-      const tiles: { row: number; col: number; letter: string }[] = [];
-      let r = sr;
-      while (r < BOARD_SIZE && tempBoard[r][sc]) {
-        tiles.push({ row: r, col: sc, letter: tempBoard[r][sc]! });
-        r++;
-      }
-      if (tiles.length < 2) return null;
-      const word = tiles.map(t => t.letter).join("");
-      const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage, blankSet);
-      return { word, score, tiles };
+    const dRow = dir === "v" ? 1 : 0;
+    const dCol = dir === "h" ? 1 : 0;
+
+    let r = startRow, c = startCol;
+    while (r - dRow >= 0 && c - dCol >= 0 && tempBoard[r - dRow][c - dCol]) {
+      r -= dRow;
+      c -= dCol;
     }
+
+    const tiles: { row: number; col: number; letter: string }[] = [];
+    while (r < BOARD_SIZE && c < BOARD_SIZE && tempBoard[r][c]) {
+      tiles.push({ row: r, col: c, letter: tempBoard[r][c]! });
+      r += dRow;
+      c += dCol;
+    }
+
+    if (tiles.length < 2) return null;
+    const word = tiles.map(t => t.letter).join("");
+    const score = calculateWordScore(board, tiles, placedSet, currentPlayer, bonusUsage, blankSet);
+    return { word, score, tiles };
   }
 
   const words: WordResult[] = [];

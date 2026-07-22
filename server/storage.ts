@@ -25,7 +25,6 @@ export interface IStorage {
     player2UserId?: string;
   }): Promise<Game>;
   getGame(id: string): Promise<Game | undefined>;
-  getGames(): Promise<Game[]>;
   updateGame(id: string, data: Partial<InsertGame>): Promise<Game>;
   getActiveGamesForUser(userId: string): Promise<Game[]>;
   getFinishedGamesForUser(userId: string): Promise<Game[]>;
@@ -88,10 +87,6 @@ export class DatabaseStorage implements IStorage {
     return game;
   }
 
-  async getGames(): Promise<Game[]> {
-    return db.select().from(games).orderBy(games.createdAt);
-  }
-
   async updateGame(id: string, data: Partial<InsertGame>): Promise<Game> {
     const [game] = await db
       .update(games)
@@ -134,12 +129,21 @@ export class DatabaseStorage implements IStorage {
   }
 
   async findRandomOpponentUserId(excludeUserId: string): Promise<{ id: string; username: string | null; firstName: string | null } | undefined> {
+    const eligible = and(ne(users.id, excludeUserId), isNotNull(users.username));
+
+    const [{ count }] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(users)
+      .where(eligible);
+    if (!count) return undefined;
+
+    // Random OFFSET avoids sorting the whole table by random() on every call.
     const [u] = await db
       .select({ id: users.id, username: users.username, firstName: users.firstName })
       .from(users)
-      .where(and(ne(users.id, excludeUserId), isNotNull(users.username)))
-      .orderBy(sql`random()`)
-      .limit(1);
+      .where(eligible)
+      .limit(1)
+      .offset(Math.floor(Math.random() * count));
     return u;
   }
 

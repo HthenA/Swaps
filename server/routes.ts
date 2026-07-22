@@ -8,10 +8,22 @@ import { drawTiles, computeRackPenalty } from "@shared/schema";
 import { setupWebSocket, broadcastGameUpdate } from "./websocket";
 import { isAuthenticated } from "./replit_integrations/auth";
 import { authStorage } from "./replit_integrations/auth";
-import type { PlacedTile, GameMode, AIDifficulty, WordHistoryEntry } from "@shared/schema";
+import type { PlacedTile, GameMode, AIDifficulty, WordHistoryEntry, Game, BoardCell, MoveResult } from "@shared/schema";
 import { users } from "@shared/schema";
 import { db } from "./db";
 import { eq } from "drizzle-orm";
+import { rateLimit } from "./rateLimit";
+import { timingSafeEqual } from "crypto";
+
+// Bearer tokens are compared here rather than with plain `===` to avoid a
+// timing side-channel that could leak how many leading characters match.
+function tokensMatch(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 export async function registerRoutes(
   httpServer: Server,
@@ -20,14 +32,7 @@ export async function registerRoutes(
   loadDictionary();
   setupWebSocket(httpServer);
 
-  app.get("/api/games", async (_req, res) => {
-    try {
-      const games = await storage.getGames();
-      res.json(games);
-    } catch (err) {
-      res.status(500).json({ message: "Failed to fetch games" });
-    }
-  });
+  const createGameLimiter = rateLimit({ windowMs: 60_000, max: 20 });
 
   app.get("/api/user/games/active", isAuthenticated, async (req: any, res) => {
     try {
@@ -102,8 +107,8 @@ export async function registerRoutes(
       const userId = (req as any).user?.claims?.sub;
 
       if (game.gameMode === "online" || game.gameMode === "match") {
-        const playerNum = token === game.player1Token ? 1
-          : token === game.player2Token ? 2
+        const playerNum = tokensMatch(token, game.player1Token) ? 1
+          : tokensMatch(token, game.player2Token) ? 2
           : userId === game.player1UserId ? 1
           : userId === game.player2UserId ? 2
           : 0;
@@ -125,7 +130,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/games", isAuthenticated, async (req: any, res) => {
+  app.post("/api/games", createGameLimiter, isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const user = await authStorage.getUser(userId);
@@ -157,7 +162,7 @@ export async function registerRoutes(
     }
   });
 
-  app.post("/api/games/match", isAuthenticated, async (req: any, res) => {
+  app.post("/api/games/match", createGameLimiter, isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const user = await authStorage.getUser(userId);
@@ -221,10 +226,10 @@ export async function registerRoutes(
       const { name, token } = req.body;
       const userId = (req as any).user?.claims?.sub;
 
-      if (token === game.player1Token || userId === game.player1UserId) {
+      if (tokensMatch(token, game.player1Token) || userId === game.player1UserId) {
         return res.json({ playerNum: 1, token: game.player1Token });
       }
-      if (token === game.player2Token || userId === game.player2UserId) {
+      if (tokensMatch(token, game.player2Token) || userId === game.player2UserId) {
         const updates: any = {};
         if (name && name !== game.player2Name) updates.player2Name = name;
         if (userId && !game.player2UserId) updates.player2UserId = userId;
@@ -255,9 +260,11 @@ export async function registerRoutes(
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
         const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
-        if (token !== expectedToken && userId !== expectedUserId) {
+        if (!tokensMatch(token, expectedToken) && userId !== expectedUserId) {
           return res.status(403).json({ message: "Not your turn" });
         }
+      } else if (game.gameMode === "ai" && userId !== game.player1UserId) {
+        return res.status(403).json({ message: "Not your game" });
       }
 
       const { tiles } = req.body as { tiles: PlacedTile[] };
@@ -265,107 +272,9 @@ export async function registerRoutes(
         return res.status(400).json({ message: "No tiles provided" });
       }
 
-      const currentRack = game.currentPlayer === 1 ? game.player1Rack : game.player2Rack;
-      const result = validateAndScoreMove(game.board, tiles, currentRack, game.currentPlayer, game.bonusUsage || {});
+      const { updateData, result, isGameOver } = applyMove(game, tiles, game.currentPlayer);
       if (!result.valid) {
         return res.status(400).json({ message: result.error || "Invalid move" });
-      }
-
-      const newBoard = game.board.map(row => row.map(cell => ({ ...cell })));
-      tiles.forEach(t => {
-        newBoard[t.row][t.col] = {
-          ...newBoard[t.row][t.col],
-          letter: t.letter,
-          owner: game.currentPlayer,
-          isBlank: t.isBlank ? true : newBoard[t.row][t.col].isBlank,
-        };
-      });
-
-      const newBonusUsage = updateBonusUsage(game.bonusUsage || {}, game.board, tiles, game.currentPlayer);
-
-      const usedIndices = new Set<number>();
-      const rackCopy = [...currentRack];
-      tiles.forEach(t => {
-        // For blank tiles the rack holds "?" even though the placed letter is A-Z
-        const needed = t.isBlank ? "?" : t.letter;
-        const idx = rackCopy.findIndex((letter, i) => letter === needed && !usedIndices.has(i));
-        if (idx >= 0) usedIndices.add(idx);
-      });
-      let remainingRack = rackCopy.filter((_, i) => !usedIndices.has(i));
-
-      // Overlay swap: displaced letters return to the player's rack
-      const displacedLetters: string[] = tiles
-        .filter(t => game.board[t.row][t.col].letter !== null)
-        .map(t => game.board[t.row][t.col].isBlank ? "?" : game.board[t.row][t.col].letter!);
-      if (displacedLetters.length > 0) {
-        remainingRack = [...remainingRack, ...displacedLetters];
-      }
-
-      const tilesNeeded = Math.max(0, 7 - remainingRack.length);
-      const { drawn, remaining: newBag } = drawTiles(game.tileBag, tilesNeeded);
-      const newRack = [...remainingRack, ...drawn];
-
-      const newScore = (game.currentPlayer === 1 ? game.player1Score : game.player2Score) + result.totalScore;
-
-      // End-game countdown: when bag first empties, give each player one more turn (2 turns total).
-      let newFinalTurnsLeft: number | null = (game.finalTurnsLeft as number | null) ?? null;
-      let isGameOver = false;
-      if (newFinalTurnsLeft !== null) {
-        newFinalTurnsLeft--;
-        if (newFinalTurnsLeft <= 0) { isGameOver = true; newFinalTurnsLeft = 0; }
-      } else if (newBag.length === 0) {
-        newFinalTurnsLeft = 2;
-      }
-
-      const currentPlayerName = game.currentPlayer === 1 ? game.player1Name : game.player2Name;
-      const newHistoryEntry: WordHistoryEntry = {
-        player: game.currentPlayer,
-        playerName: currentPlayerName,
-        words: result.words.map(w => w.word),
-        score: result.totalScore,
-        turnNumber: (game.wordHistory || []).length + 1,
-      };
-
-      const updateData: any = {
-        board: newBoard,
-        tileBag: newBag,
-        currentPlayer: game.currentPlayer === 1 ? 2 : 1,
-        turnCount: game.turnCount + 1,
-        consecutivePasses: 0,
-        lastMove: tiles,
-        finalTurnsLeft: newFinalTurnsLeft,
-        isGameOver,
-        bonusUsage: newBonusUsage,
-        wordHistory: [...(game.wordHistory || []), newHistoryEntry],
-      };
-
-      if (game.currentPlayer === 1) {
-        updateData.player1Rack = newRack;
-        updateData.player1Score = newScore;
-      } else {
-        updateData.player2Rack = newRack;
-        updateData.player2Score = newScore;
-      }
-
-      if (isGameOver) {
-        const moverScore = newScore;
-        const opponentScore = game.currentPlayer === 1 ? game.player2Score : game.player1Score;
-        const opponentRack = game.currentPlayer === 1 ? game.player2Rack : game.player1Rack;
-        const moverPenalty = computeRackPenalty(newRack);
-        const opponentPenalty = computeRackPenalty(opponentRack);
-        const finalMover = moverScore - moverPenalty;
-        const finalOpp = opponentScore - opponentPenalty;
-        const finalP1 = game.currentPlayer === 1 ? finalMover : finalOpp;
-        const finalP2 = game.currentPlayer === 1 ? finalOpp : finalMover;
-        updateData.player1Score = finalP1;
-        updateData.player2Score = finalP2;
-        if (finalP1 > finalP2) {
-          updateData.winnerUserId = game.player1UserId;
-          updateData.winnerName = game.player1Name;
-        } else if (finalP2 > finalP1) {
-          updateData.winnerUserId = game.player2UserId;
-          updateData.winnerName = game.player2Name;
-        }
       }
 
       // Match Me: after the very first move, pick a random opponent and send
@@ -385,7 +294,7 @@ export async function registerRoutes(
         }
       }
 
-      let updatedGame = await storage.updateGame(game.id, updateData);
+      const updatedGame = await storage.updateGame(game.id, updateData);
 
       const responseData = {
         game: updatedGame,
@@ -400,13 +309,7 @@ export async function registerRoutes(
       res.json(responseData);
 
       if (game.gameMode === "ai" && !isGameOver && updateData.currentPlayer === 2) {
-        setTimeout(async () => {
-          try {
-            await processAIMove(updatedGame.id);
-          } catch (err) {
-            console.error("AI move error:", err);
-          }
-        }, 1000 + Math.random() * 1500);
+        scheduleAIMove(updatedGame.id);
       }
     } catch (err: any) {
       console.error("Move error:", err);
@@ -425,42 +328,14 @@ export async function registerRoutes(
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
         const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
-        if (token !== expectedToken && userId !== expectedUserId) {
+        if (!tokensMatch(token, expectedToken) && userId !== expectedUserId) {
           return res.status(403).json({ message: "Not your turn" });
         }
+      } else if (game.gameMode === "ai" && userId !== game.player1UserId) {
+        return res.status(403).json({ message: "Not your game" });
       }
 
-      const newConsecutivePasses = (game.consecutivePasses || 0) + 1;
-      let passIsGameOver = newConsecutivePasses >= 2;
-      let passFinalTurnsLeft: number | null = (game.finalTurnsLeft as number | null) ?? null;
-      if (!passIsGameOver && passFinalTurnsLeft !== null) {
-        passFinalTurnsLeft--;
-        if (passFinalTurnsLeft <= 0) { passIsGameOver = true; passFinalTurnsLeft = 0; }
-      }
-      const isGameOver = passIsGameOver;
-
-      const updateData: any = {
-        currentPlayer: game.currentPlayer === 1 ? 2 : 1,
-        turnCount: game.turnCount + 1,
-        consecutivePasses: newConsecutivePasses,
-        finalTurnsLeft: passFinalTurnsLeft,
-      };
-
-      if (isGameOver) {
-        updateData.isGameOver = true;
-        const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
-        const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
-        updateData.player1Score = finalP1;
-        updateData.player2Score = finalP2;
-        if (finalP1 > finalP2) {
-          updateData.winnerUserId = game.player1UserId;
-          updateData.winnerName = game.player1Name;
-        } else if (finalP2 > finalP1) {
-          updateData.winnerUserId = game.player2UserId;
-          updateData.winnerName = game.player2Name;
-        }
-      }
-
+      const { updateData, isGameOver } = applyPass(game);
       const updatedGame = await storage.updateGame(game.id, updateData);
 
       if (game.gameMode === "online" || game.gameMode === "match") {
@@ -470,13 +345,7 @@ export async function registerRoutes(
       res.json(updatedGame);
 
       if (!isGameOver && game.gameMode === "ai" && game.currentPlayer === 1) {
-        setTimeout(async () => {
-          try {
-            await processAIMove(updatedGame.id);
-          } catch (err) {
-            console.error("AI move error:", err);
-          }
-        }, 1000 + Math.random() * 1500);
+        scheduleAIMove(updatedGame.id);
       }
     } catch (err) {
       res.status(500).json({ message: "Failed to pass turn" });
@@ -494,9 +363,11 @@ export async function registerRoutes(
         const token = req.body.token;
         const expectedToken = game.currentPlayer === 1 ? game.player1Token : game.player2Token;
         const expectedUserId = game.currentPlayer === 1 ? game.player1UserId : game.player2UserId;
-        if (token !== expectedToken && userId !== expectedUserId) {
+        if (!tokensMatch(token, expectedToken) && userId !== expectedUserId) {
           return res.status(403).json({ message: "Not your turn" });
         }
+      } else if (game.gameMode === "ai" && userId !== game.player1UserId) {
+        return res.status(403).json({ message: "Not your game" });
       }
 
       const { tileIndices } = req.body;
@@ -539,13 +410,7 @@ export async function registerRoutes(
       res.json(updatedGame);
 
       if (game.gameMode === "ai" && game.currentPlayer === 1) {
-        setTimeout(async () => {
-          try {
-            await processAIMove(updatedGame.id);
-          } catch (err) {
-            console.error("AI move error:", err);
-          }
-        }, 1000 + Math.random() * 1500);
+        scheduleAIMove(updatedGame.id);
       }
     } catch (err) {
       res.status(500).json({ message: "Failed to swap tiles" });
@@ -559,9 +424,10 @@ export async function registerRoutes(
       if (game.isGameOver) return res.status(400).json({ message: "Game is already over" });
 
       const userId = (req as any).user?.claims?.sub;
-      let resigningPlayer = game.currentPlayer;
+      let resigningPlayer: 1 | 2;
       if (userId === game.player1UserId) resigningPlayer = 1;
       else if (userId === game.player2UserId) resigningPlayer = 2;
+      else return res.status(403).json({ message: "Not your game" });
 
       const winnerNum = resigningPlayer === 1 ? 2 : 1;
       const winnerUserId = winnerNum === 1 ? game.player1UserId : game.player2UserId;
@@ -591,6 +457,16 @@ export async function registerRoutes(
   return httpServer;
 }
 
+function scheduleAIMove(gameId: string): void {
+  setTimeout(async () => {
+    try {
+      await processAIMove(gameId);
+    } catch (err) {
+      console.error("AI move error:", err);
+    }
+  }, 1000 + Math.random() * 1500);
+}
+
 async function processAIMove(gameId: string): Promise<void> {
   const game = await storage.getGame(gameId);
   if (!game || game.isGameOver || game.currentPlayer !== 2) return;
@@ -603,97 +479,126 @@ async function processAIMove(gameId: string): Promise<void> {
     game.aiDifficulty || "medium"
   );
 
-  const applyAIPass = async () => {
-    const newConsecutive = (game.consecutivePasses || 0) + 1;
-    let aiPassOver = newConsecutive >= 2;
-    let aiPassFinalTurns: number | null = (game.finalTurnsLeft as number | null) ?? null;
-    if (!aiPassOver && aiPassFinalTurns !== null) {
-      aiPassFinalTurns--;
-      if (aiPassFinalTurns <= 0) { aiPassOver = true; aiPassFinalTurns = 0; }
+  if (aiTiles) {
+    const { updateData, result } = applyMove(game, aiTiles, 2);
+    if (result.valid) {
+      await storage.updateGame(game.id, updateData);
+      broadcastGameUpdate(game.id, { action: "ai_move" });
+      return;
     }
-    const aiPassUpdate: any = {
-      currentPlayer: 1,
-      turnCount: game.turnCount + 1,
-      consecutivePasses: newConsecutive,
-      finalTurnsLeft: aiPassFinalTurns,
-    };
-    if (aiPassOver) {
-      aiPassUpdate.isGameOver = true;
-      const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
-      const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
-      aiPassUpdate.player1Score = finalP1;
-      aiPassUpdate.player2Score = finalP2;
-      if (finalP1 > finalP2) {
-        aiPassUpdate.winnerUserId = game.player1UserId;
-        aiPassUpdate.winnerName = game.player1Name;
-      } else if (finalP2 > finalP1) {
-        aiPassUpdate.winnerUserId = game.player2UserId;
-        aiPassUpdate.winnerName = game.player2Name;
-      }
-    }
-    await storage.updateGame(game.id, aiPassUpdate);
-    broadcastGameUpdate(game.id, { action: "ai_pass" });
-  };
-
-  if (!aiTiles) {
-    await applyAIPass();
-    return;
   }
 
-  const result = validateAndScoreMove(game.board, aiTiles, game.player2Rack, 2, game.bonusUsage || {});
-  if (!result.valid) {
-    await applyAIPass();
-    return;
-  }
+  const { updateData } = applyPass(game);
+  await storage.updateGame(game.id, updateData);
+  broadcastGameUpdate(game.id, { action: "ai_pass" });
+}
 
-  const newBoard = game.board.map(row => row.map(cell => ({ ...cell })));
-  aiTiles.forEach(t => {
+// Placing tiles from a rack onto the board, resolving the rack afterwards
+// (consuming used tiles, returning any overlay-displaced letters, drawing
+// replacements), and settling final scores are identical whether the move
+// came from a human player or the AI — shared here so that logic only
+// lives in one place.
+
+function placeTilesOnBoard(board: BoardCell[][], tiles: PlacedTile[], player: number): BoardCell[][] {
+  const newBoard = board.map(row => row.map(cell => ({ ...cell })));
+  tiles.forEach(t => {
     newBoard[t.row][t.col] = {
       ...newBoard[t.row][t.col],
       letter: t.letter,
-      owner: 2,
+      owner: player,
       isBlank: t.isBlank ? true : newBoard[t.row][t.col].isBlank,
     };
   });
+  return newBoard;
+}
 
-  const newBonusUsage = updateBonusUsage(game.bonusUsage || {}, game.board, aiTiles, 2);
-
+function resolveRackAfterTiles(rack: string[], tiles: PlacedTile[], board: BoardCell[][]): string[] {
   const usedIndices = new Set<number>();
-  const rackCopy = [...game.player2Rack];
-  aiTiles.forEach(t => {
+  const rackCopy = [...rack];
+  tiles.forEach(t => {
+    // For blank tiles the rack holds "?" even though the placed letter is A-Z
     const needed = t.isBlank ? "?" : t.letter;
     const idx = rackCopy.findIndex((letter, i) => letter === needed && !usedIndices.has(i));
     if (idx >= 0) usedIndices.add(idx);
   });
   let remainingRack = rackCopy.filter((_, i) => !usedIndices.has(i));
 
-  // Overlay swap: displaced letters return to the AI's rack
-  const aiDisplacedLetters: string[] = aiTiles
-    .filter(t => game.board[t.row][t.col].letter !== null)
-    .map(t => game.board[t.row][t.col].isBlank ? "?" : game.board[t.row][t.col].letter!);
-  if (aiDisplacedLetters.length > 0) {
-    remainingRack = [...remainingRack, ...aiDisplacedLetters];
+  // Overlay swap: displaced letters return to the player's rack
+  const displacedLetters = tiles
+    .filter(t => board[t.row][t.col].letter !== null)
+    .map(t => board[t.row][t.col].isBlank ? "?" : board[t.row][t.col].letter!);
+  if (displacedLetters.length > 0) {
+    remainingRack = [...remainingRack, ...displacedLetters];
   }
 
+  return remainingRack;
+}
+
+// End-game countdown: when the bag first empties, give each player one more
+// turn (2 turns total) before the game ends.
+function advanceFinalTurns(current: number | null, bagJustEmptied: boolean): { finalTurnsLeft: number | null; ranOut: boolean } {
+  if (current !== null) {
+    const next = current - 1;
+    return next <= 0 ? { finalTurnsLeft: 0, ranOut: true } : { finalTurnsLeft: next, ranOut: false };
+  }
+  return { finalTurnsLeft: bagJustEmptied ? 2 : null, ranOut: false };
+}
+
+function finalizeGameOver(
+  game: Game,
+  player1Score: number,
+  player1Rack: string[],
+  player2Score: number,
+  player2Rack: string[]
+) {
+  const finalP1 = player1Score - computeRackPenalty(player1Rack);
+  const finalP2 = player2Score - computeRackPenalty(player2Rack);
+  const result: {
+    player1Score: number;
+    player2Score: number;
+    winnerUserId?: string | null;
+    winnerName?: string | null;
+  } = { player1Score: finalP1, player2Score: finalP2 };
+
+  if (finalP1 > finalP2) {
+    result.winnerUserId = game.player1UserId;
+    result.winnerName = game.player1Name;
+  } else if (finalP2 > finalP1) {
+    result.winnerUserId = game.player2UserId;
+    result.winnerName = game.player2Name;
+  }
+
+  return result;
+}
+
+function applyMove(
+  game: Game,
+  tiles: PlacedTile[],
+  player: number
+): { updateData: any; result: MoveResult; isGameOver: boolean } {
+  const currentRack = player === 1 ? game.player1Rack : game.player2Rack;
+  const result = validateAndScoreMove(game.board, tiles, currentRack, player, game.bonusUsage || {});
+  if (!result.valid) {
+    return { updateData: null, result, isGameOver: false };
+  }
+
+  const newBoard = placeTilesOnBoard(game.board, tiles, player);
+  const newBonusUsage = updateBonusUsage(game.bonusUsage || {}, game.board, tiles, player);
+
+  const remainingRack = resolveRackAfterTiles(currentRack, tiles, game.board);
   const tilesNeeded = Math.max(0, 7 - remainingRack.length);
   const { drawn, remaining: newBag } = drawTiles(game.tileBag, tilesNeeded);
   const newRack = [...remainingRack, ...drawn];
 
-  const newScore = game.player2Score + result.totalScore;
+  const newScore = (player === 1 ? game.player1Score : game.player2Score) + result.totalScore;
 
-  // End-game countdown (same logic as human move handler)
-  let aiNewFinalTurnsLeft: number | null = (game.finalTurnsLeft as number | null) ?? null;
-  let isGameOver = false;
-  if (aiNewFinalTurnsLeft !== null) {
-    aiNewFinalTurnsLeft--;
-    if (aiNewFinalTurnsLeft <= 0) { isGameOver = true; aiNewFinalTurnsLeft = 0; }
-  } else if (newBag.length === 0) {
-    aiNewFinalTurnsLeft = 2;
-  }
+  const { finalTurnsLeft, ranOut } = advanceFinalTurns(game.finalTurnsLeft ?? null, newBag.length === 0);
+  const isGameOver = ranOut;
 
+  const playerName = player === 1 ? game.player1Name : game.player2Name;
   const historyEntry: WordHistoryEntry = {
-    player: 2,
-    playerName: game.player2Name,
+    player,
+    playerName,
     words: result.words.map(w => w.word),
     score: result.totalScore,
     turnNumber: (game.wordHistory || []).length + 1,
@@ -702,32 +607,65 @@ async function processAIMove(gameId: string): Promise<void> {
   const updateData: any = {
     board: newBoard,
     tileBag: newBag,
-    player2Rack: newRack,
-    player2Score: newScore,
-    currentPlayer: 1,
+    currentPlayer: player === 1 ? 2 : 1,
     turnCount: game.turnCount + 1,
     consecutivePasses: 0,
-    lastMove: aiTiles,
-    finalTurnsLeft: aiNewFinalTurnsLeft,
+    lastMove: tiles,
+    finalTurnsLeft,
     isGameOver,
     bonusUsage: newBonusUsage,
     wordHistory: [...(game.wordHistory || []), historyEntry],
   };
 
-  if (isGameOver) {
-    const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
-    const finalP2 = newScore - computeRackPenalty(newRack);
-    updateData.player1Score = finalP1;
-    updateData.player2Score = finalP2;
-    if (finalP1 > finalP2) {
-      updateData.winnerUserId = game.player1UserId;
-      updateData.winnerName = game.player1Name;
-    } else if (finalP2 > finalP1) {
-      updateData.winnerUserId = game.player2UserId;
-      updateData.winnerName = game.player2Name;
-    }
+  if (player === 1) {
+    updateData.player1Rack = newRack;
+    updateData.player1Score = newScore;
+  } else {
+    updateData.player2Rack = newRack;
+    updateData.player2Score = newScore;
   }
 
-  await storage.updateGame(game.id, updateData);
-  broadcastGameUpdate(game.id, { action: "ai_move" });
+  if (isGameOver) {
+    Object.assign(
+      updateData,
+      finalizeGameOver(
+        game,
+        updateData.player1Score ?? game.player1Score,
+        updateData.player1Rack ?? game.player1Rack,
+        updateData.player2Score ?? game.player2Score,
+        updateData.player2Rack ?? game.player2Rack
+      )
+    );
+  }
+
+  return { updateData, result, isGameOver };
+}
+
+function applyPass(game: Game): { updateData: any; isGameOver: boolean } {
+  const newConsecutivePasses = (game.consecutivePasses || 0) + 1;
+  let isGameOver = newConsecutivePasses >= 2;
+  let finalTurnsLeft: number | null = game.finalTurnsLeft ?? null;
+
+  if (!isGameOver) {
+    const advanced = advanceFinalTurns(finalTurnsLeft, false);
+    finalTurnsLeft = advanced.finalTurnsLeft;
+    if (advanced.ranOut) isGameOver = true;
+  }
+
+  const updateData: any = {
+    currentPlayer: game.currentPlayer === 1 ? 2 : 1,
+    turnCount: game.turnCount + 1,
+    consecutivePasses: newConsecutivePasses,
+    finalTurnsLeft,
+  };
+
+  if (isGameOver) {
+    updateData.isGameOver = true;
+    Object.assign(
+      updateData,
+      finalizeGameOver(game, game.player1Score, game.player1Rack, game.player2Score, game.player2Rack)
+    );
+  }
+
+  return { updateData, isGameOver };
 }

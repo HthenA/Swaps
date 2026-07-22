@@ -43,7 +43,9 @@ export const insertGameSchema = createInsertSchema(games).omit({
   createdAt: true,
 });
 
-export type InsertGame = z.infer<typeof insertGameSchema>;
+// Drizzle's own inferred insert type (rather than the zod-derived one above)
+// so that jsonb columns like `board` keep their precise `$type<...>()` shape.
+export type InsertGame = typeof games.$inferInsert;
 export type Game = typeof games.$inferSelect;
 
 export interface BoardCell {
@@ -164,10 +166,5 @@ export function drawTiles(bag: string[], count: number): { drawn: string[]; rema
 }
 
 export function generateToken(): string {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
-  let token = "";
-  for (let i = 0; i < 16; i++) {
-    token += chars[Math.floor(Math.random() * chars.length)];
-  }
-  return token;
+  return crypto.randomUUID().replace(/-/g, "");
 }

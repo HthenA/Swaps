@@ -23,7 +23,3 @@ export function isValidWord(word: string): boolean {
   const dict = loadDictionary();
   return dict.has(word.toUpperCase());
 }
-
-export function getDictionary(): Set<string> {
-  return loadDictionary();
-}
