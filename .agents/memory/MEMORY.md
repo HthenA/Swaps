@@ -1,0 +1,1 @@
+- [Overlay swap mechanic](overlay-swap.md) — displaced letters return to the player's rack as-is; blanks return as "?" not as the letter they represented.
