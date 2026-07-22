@@ -733,6 +733,21 @@ export default function GamePage() {
           </div>
         )}
 
+        {pendingTiles.some(t => game.board[t.row][t.col].letter !== null) && !game.isGameOver && isMyTurn && (
+          <div
+            className="w-full max-w-[min(95vw,560px)] px-3 py-2 rounded-md bg-teal-50 dark:bg-teal-900/30 text-center text-xs flex items-center justify-center gap-2"
+            data-testid="text-swap-hint"
+          >
+            <span className="text-teal-800 dark:text-teal-200">
+              Swapping — you'll receive back:{" "}
+              {pendingTiles
+                .filter(t => game.board[t.row][t.col].letter !== null)
+                .map(t => game.board[t.row][t.col].isBlank ? "★" : game.board[t.row][t.col].letter)
+                .join(", ")}
+            </span>
+          </div>
+        )}
+
         {game.isGameOver && (
           <Card className="p-4 text-center w-full max-w-[min(95vw,560px)]">
             <div className="text-lg font-bold text-foreground mb-1" data-testid="text-game-over">

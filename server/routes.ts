@@ -286,11 +286,22 @@ export async function registerRoutes(
       const usedIndices = new Set<number>();
       const rackCopy = [...currentRack];
       tiles.forEach(t => {
-        const idx = rackCopy.findIndex((letter, i) => letter === t.letter && !usedIndices.has(i));
+        // For blank tiles the rack holds "?" even though the placed letter is A-Z
+        const needed = t.isBlank ? "?" : t.letter;
+        const idx = rackCopy.findIndex((letter, i) => letter === needed && !usedIndices.has(i));
         if (idx >= 0) usedIndices.add(idx);
       });
-      const remainingRack = rackCopy.filter((_, i) => !usedIndices.has(i));
-      const tilesNeeded = 7 - remainingRack.length;
+      let remainingRack = rackCopy.filter((_, i) => !usedIndices.has(i));
+
+      // Overlay swap: displaced letters return to the player's rack
+      const displacedLetters: string[] = tiles
+        .filter(t => game.board[t.row][t.col].letter !== null)
+        .map(t => game.board[t.row][t.col].isBlank ? "?" : game.board[t.row][t.col].letter!);
+      if (displacedLetters.length > 0) {
+        remainingRack = [...remainingRack, ...displacedLetters];
+      }
+
+      const tilesNeeded = Math.max(0, 7 - remainingRack.length);
       const { drawn, remaining: newBag } = drawTiles(game.tileBag, tilesNeeded);
       const newRack = [...remainingRack, ...drawn];
 
@@ -643,11 +654,21 @@ async function processAIMove(gameId: string): Promise<void> {
   const usedIndices = new Set<number>();
   const rackCopy = [...game.player2Rack];
   aiTiles.forEach(t => {
-    const idx = rackCopy.findIndex((letter, i) => letter === t.letter && !usedIndices.has(i));
+    const needed = t.isBlank ? "?" : t.letter;
+    const idx = rackCopy.findIndex((letter, i) => letter === needed && !usedIndices.has(i));
     if (idx >= 0) usedIndices.add(idx);
   });
-  const remainingRack = rackCopy.filter((_, i) => !usedIndices.has(i));
-  const tilesNeeded = 7 - remainingRack.length;
+  let remainingRack = rackCopy.filter((_, i) => !usedIndices.has(i));
+
+  // Overlay swap: displaced letters return to the AI's rack
+  const aiDisplacedLetters: string[] = aiTiles
+    .filter(t => game.board[t.row][t.col].letter !== null)
+    .map(t => game.board[t.row][t.col].isBlank ? "?" : game.board[t.row][t.col].letter!);
+  if (aiDisplacedLetters.length > 0) {
+    remainingRack = [...remainingRack, ...aiDisplacedLetters];
+  }
+
+  const tilesNeeded = Math.max(0, 7 - remainingRack.length);
   const { drawn, remaining: newBag } = drawTiles(game.tileBag, tilesNeeded);
   const newRack = [...remainingRack, ...drawn];
 
