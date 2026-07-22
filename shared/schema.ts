@@ -27,6 +27,7 @@ export const games = pgTable("games", {
   currentPlayer: integer("current_player").notNull().default(1),
   turnCount: integer("turn_count").notNull().default(0),
   consecutivePasses: integer("consecutive_passes").notNull().default(0),
+  finalTurnsLeft: integer("final_turns_left"),
   isGameOver: boolean("is_game_over").notNull().default(false),
   pendingInvite: boolean("pending_invite").notNull().default(false),
   winnerUserId: varchar("winner_user_id"),

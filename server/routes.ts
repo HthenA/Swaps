@@ -306,7 +306,16 @@ export async function registerRoutes(
       const newRack = [...remainingRack, ...drawn];
 
       const newScore = (game.currentPlayer === 1 ? game.player1Score : game.player2Score) + result.totalScore;
-      const isGameOver = newBag.length === 0 && newRack.length === 0;
+
+      // End-game countdown: when bag first empties, give each player one more turn (2 turns total).
+      let newFinalTurnsLeft: number | null = (game.finalTurnsLeft as number | null) ?? null;
+      let isGameOver = false;
+      if (newFinalTurnsLeft !== null) {
+        newFinalTurnsLeft--;
+        if (newFinalTurnsLeft <= 0) { isGameOver = true; newFinalTurnsLeft = 0; }
+      } else if (newBag.length === 0) {
+        newFinalTurnsLeft = 2;
+      }
 
       const currentPlayerName = game.currentPlayer === 1 ? game.player1Name : game.player2Name;
       const newHistoryEntry: WordHistoryEntry = {
@@ -324,6 +333,7 @@ export async function registerRoutes(
         turnCount: game.turnCount + 1,
         consecutivePasses: 0,
         lastMove: tiles,
+        finalTurnsLeft: newFinalTurnsLeft,
         isGameOver,
         bonusUsage: newBonusUsage,
         wordHistory: [...(game.wordHistory || []), newHistoryEntry],
@@ -421,12 +431,19 @@ export async function registerRoutes(
       }
 
       const newConsecutivePasses = (game.consecutivePasses || 0) + 1;
-      const isGameOver = newConsecutivePasses >= 2;
+      let passIsGameOver = newConsecutivePasses >= 2;
+      let passFinalTurnsLeft: number | null = (game.finalTurnsLeft as number | null) ?? null;
+      if (!passIsGameOver && passFinalTurnsLeft !== null) {
+        passFinalTurnsLeft--;
+        if (passFinalTurnsLeft <= 0) { passIsGameOver = true; passFinalTurnsLeft = 0; }
+      }
+      const isGameOver = passIsGameOver;
 
       const updateData: any = {
         currentPlayer: game.currentPlayer === 1 ? 2 : 1,
         turnCount: game.turnCount + 1,
         consecutivePasses: newConsecutivePasses,
+        finalTurnsLeft: passFinalTurnsLeft,
       };
 
       if (isGameOver) {
@@ -586,14 +603,21 @@ async function processAIMove(gameId: string): Promise<void> {
     game.aiDifficulty || "medium"
   );
 
-  if (!aiTiles) {
+  const applyAIPass = async () => {
     const newConsecutive = (game.consecutivePasses || 0) + 1;
+    let aiPassOver = newConsecutive >= 2;
+    let aiPassFinalTurns: number | null = (game.finalTurnsLeft as number | null) ?? null;
+    if (!aiPassOver && aiPassFinalTurns !== null) {
+      aiPassFinalTurns--;
+      if (aiPassFinalTurns <= 0) { aiPassOver = true; aiPassFinalTurns = 0; }
+    }
     const aiPassUpdate: any = {
       currentPlayer: 1,
       turnCount: game.turnCount + 1,
       consecutivePasses: newConsecutive,
+      finalTurnsLeft: aiPassFinalTurns,
     };
-    if (newConsecutive >= 2) {
+    if (aiPassOver) {
       aiPassUpdate.isGameOver = true;
       const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
       const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
@@ -609,33 +633,16 @@ async function processAIMove(gameId: string): Promise<void> {
     }
     await storage.updateGame(game.id, aiPassUpdate);
     broadcastGameUpdate(game.id, { action: "ai_pass" });
+  };
+
+  if (!aiTiles) {
+    await applyAIPass();
     return;
   }
 
   const result = validateAndScoreMove(game.board, aiTiles, game.player2Rack, 2, game.bonusUsage || {});
   if (!result.valid) {
-    const newConsecutive = (game.consecutivePasses || 0) + 1;
-    const aiPassUpdate: any = {
-      currentPlayer: 1,
-      turnCount: game.turnCount + 1,
-      consecutivePasses: newConsecutive,
-    };
-    if (newConsecutive >= 2) {
-      aiPassUpdate.isGameOver = true;
-      const finalP1 = game.player1Score - computeRackPenalty(game.player1Rack);
-      const finalP2 = game.player2Score - computeRackPenalty(game.player2Rack);
-      aiPassUpdate.player1Score = finalP1;
-      aiPassUpdate.player2Score = finalP2;
-      if (finalP1 > finalP2) {
-        aiPassUpdate.winnerUserId = game.player1UserId;
-        aiPassUpdate.winnerName = game.player1Name;
-      } else if (finalP2 > finalP1) {
-        aiPassUpdate.winnerUserId = game.player2UserId;
-        aiPassUpdate.winnerName = game.player2Name;
-      }
-    }
-    await storage.updateGame(game.id, aiPassUpdate);
-    broadcastGameUpdate(game.id, { action: "ai_pass" });
+    await applyAIPass();
     return;
   }
 
@@ -673,7 +680,16 @@ async function processAIMove(gameId: string): Promise<void> {
   const newRack = [...remainingRack, ...drawn];
 
   const newScore = game.player2Score + result.totalScore;
-  const isGameOver = newBag.length === 0 && newRack.length === 0;
+
+  // End-game countdown (same logic as human move handler)
+  let aiNewFinalTurnsLeft: number | null = (game.finalTurnsLeft as number | null) ?? null;
+  let isGameOver = false;
+  if (aiNewFinalTurnsLeft !== null) {
+    aiNewFinalTurnsLeft--;
+    if (aiNewFinalTurnsLeft <= 0) { isGameOver = true; aiNewFinalTurnsLeft = 0; }
+  } else if (newBag.length === 0) {
+    aiNewFinalTurnsLeft = 2;
+  }
 
   const historyEntry: WordHistoryEntry = {
     player: 2,
@@ -692,6 +708,7 @@ async function processAIMove(gameId: string): Promise<void> {
     turnCount: game.turnCount + 1,
     consecutivePasses: 0,
     lastMove: aiTiles,
+    finalTurnsLeft: aiNewFinalTurnsLeft,
     isGameOver,
     bonusUsage: newBonusUsage,
     wordHistory: [...(game.wordHistory || []), historyEntry],

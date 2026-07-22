@@ -602,7 +602,7 @@ export default function GamePage() {
   const showShareLink = game.gameMode === "online" && myPlayerNum === 1;
 
   const lastEntry = wordHistory.length > 0 ? wordHistory[wordHistory.length - 1] : null;
-  const isLastTurnWarning = game.tileBag.length === 0 && !game.isGameOver;
+  const isLastTurnWarning = (game as any).finalTurnsLeft != null && !game.isGameOver;
 
   return (
     <div className="flex flex-col items-center min-h-screen bg-background">
